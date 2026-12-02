@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct LibraryView: View {
-    private enum Section: String, CaseIterable { case books = "Books", audio = "Audiobooks", history = "History" }
+    private enum LibrarySection: String, CaseIterable { case books = "Books", audio = "Audiobooks", history = "History" }
     private enum Layout: String, CaseIterable { case list = "List", comfortable = "Comfortable grid", compact = "Compact grid" }
     private enum Sort: String, CaseIterable { case title = "Title", author = "Author", recent = "Last opened" }
     private enum ImportKind: String, Identifiable {
@@ -18,7 +18,7 @@ struct LibraryView: View {
         }
     }
 
-    @State private var section: Section = .books
+    @State private var section: LibrarySection = .books
     @State private var books: [LibraryBook] = []
     @State private var records: [String: BookRecord] = [:]
     @State private var selected: LibraryBook?
@@ -40,6 +40,7 @@ struct LibraryView: View {
     @State private var newShelf = ""
     @State private var showingSettings = false
     @State private var showingSaved = false
+    @State private var showingDownloads = false
     @AppStorage("libraryLayout") private var layout: Layout = .comfortable
     @AppStorage("librarySort") private var sort: Sort = .title
     @AppStorage("folioShelves") private var shelfData = Data()
@@ -80,11 +81,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Library", selection: $section) {
-                    ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding()
+                sectionPicker
                 if status != nil || shelf != nil || onlyAnnotated {
                     HStack {
                         Text([status?.title, shelf, onlyAnnotated ? "With annotations" : nil]
@@ -140,6 +137,9 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $showingSettings) {
                 LibrarySettings(library: library, books: books) { await reload() }
+            }
+            .sheet(isPresented: $showingDownloads) {
+                BookDownloadsPanel(library: library, books: books) { await reload() }
             }
             .sheet(isPresented: $showingSaved) {
                 FolioPanel(title: "Saved highlights and quotes") {
@@ -223,6 +223,16 @@ struct LibraryView: View {
             }
             .errorAlert($error)
         }
+    }
+
+    private var sectionPicker: some View {
+        Picker("Library", selection: $section) {
+            ForEach(LibrarySection.allCases, id: \.self) { section in
+                Text(section.rawValue).tag(section)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding()
     }
 
     @ViewBuilder private var entries: some View {
@@ -319,11 +329,12 @@ struct LibraryView: View {
             Button("EPUB or FolioBook", systemImage: "book") { choose(.book) }
             Button("Audiobook files", systemImage: "waveform") { choose(.audiobook) }
             Button("Audiobook folder", systemImage: "folder") { choose(.folder) }
+            Button("Private downloads", systemImage: "arrow.down.circle") { showingDownloads = true }
             if let sample = Bundle.main.url(forResource: "sample", withExtension: "epub") {
                 Button("Open Folio sample", systemImage: "text.book.closed") { importFiles([sample], kind: .book) }
             }
         } label: {
-            Label("Import from Files", systemImage: "plus")
+            Label("Add to library", systemImage: "plus")
         }
         .disabled(importing)
     }

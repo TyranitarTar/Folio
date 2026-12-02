@@ -2,8 +2,8 @@
 
 The Apple port covers the Android reader and audiobook app, with Cat Café and
 the online Gutenberg/Wikisource book sources excluded by request. The local
-sample and Files imports are available. The proposed GitHub FolioBook catalogue
-is a separate feature.
+sample, Files imports, and two-book private GitHub catalogue are available in
+the source.
 
 | Area | In the Apple source | What remains to verify or match |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ is a separate feature.
 | Studio snapshots | Edition and revision detection, checksum validation, guarded replacement and position mapping | Device round trips with successive incomplete and complete Studio editions |
 | Offline voices | Apple speech plus Kokoro, Supertonic, Pico and Plapre 3 source paths, existing signed-catalogue identities, sample previews, offline model installation, voice choice and local timing test | Apple build and per-model audio/device memory checks; Android lookahead buffering, background transfer resume, and equivalent cold-start behavior |
 | Backups | Apple full and metadata ZIP exports, merge restore, Android EPUB backup import, persisted per-book state | Device round trips. Android's library backups contain EPUBs and reading state. The apps have no shared format for audiobook positions or listening history. |
+| Private downloads | Private GitHub release access via a Keychain token, approved files checked by size and SHA-256, offline import | Download and playback on a physical iPhone |
 | Updates | Apple release checks and links to the matching GitHub release | A published, signed or sideloaded Apple release |
 
 The Windows checks use the Swift compiler in Docker for the platform-independent

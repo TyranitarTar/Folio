@@ -170,7 +170,7 @@ actor FolioVoiceStore {
 
     private func fetch(_ url: URL, bytes: UInt64, sha256: String, at output: URL,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
-        let observer = VoiceTransfer(maxBytes: bytes, update: progress)
+        let observer = FolioReleaseTransfer(maxBytes: bytes, allowsWebRedirects: true, update: progress)
         let session = URLSession(configuration: .ephemeral, delegate: observer, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let (temporary, response) = try await session.download(from: url, delegate: observer)
@@ -189,31 +189,6 @@ actor FolioVoiceStore {
         url.scheme == "https" && url.host() == "github.com" &&
             url.path.hasPrefix("/TyranitarTar/Folio/releases/download/") &&
             url.query == nil && url.fragment == nil && url.user() == nil
-    }
-}
-
-private final class VoiceTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let maxBytes: UInt64
-    private let update: @Sendable (Double) -> Void
-
-    init(maxBytes: UInt64, update: @escaping @Sendable (Double) -> Void) {
-        self.maxBytes = maxBytes
-        self.update = update
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData written: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard totalBytesWritten >= 0, UInt64(totalBytesWritten) <= maxBytes else { downloadTask.cancel(); return }
-        update(Double(totalBytesWritten) / Double(max(1, maxBytes)))
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let url = request.url, url.scheme == "https", let host = url.host(),
-              host == "github.com" || host.hasSuffix(".githubusercontent.com") else { completionHandler(nil); return }
-        completionHandler(request)
     }
 }
 

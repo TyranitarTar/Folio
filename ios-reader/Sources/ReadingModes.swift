@@ -263,8 +263,8 @@ final class ReadingModes: ObservableObject, PublicationSpeechSynthesizerDelegate
                         guideOffset = 0
                     } else if let block = try await currentBlock() {
                         let boundaries = block.sentenceBoundaries
-                        let destination = forward ? boundaries.first { $0 > guideOffset } :
-                            boundaries.last { $0 < guideOffset }
+                        let destination = forward ? boundaries.first { $0 > self.guideOffset } :
+                            boundaries.last { $0 < self.guideOffset }
                         if let destination { guideOffset = destination }
                         else if forward { guideIndex += 1; guideOffset = 0 }
                         else if guideIndex > 0 { guideIndex -= 1; guideOffset = 0 }

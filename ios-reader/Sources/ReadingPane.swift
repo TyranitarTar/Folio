@@ -49,10 +49,10 @@ final class BookReader: NSObject, ObservableObject, EPUBNavigatorDelegate {
 
     static func open(_ book: LibraryBook, data: BookData, passage: FolioBook.Cue?, initialLocator: String? = nil) async throws -> BookReader {
         let publication = try await EPUBAccess.open(book.epub)
-        let rules = try await WKContentRuleListStore.default().compileContentRuleList(
+        guard let rules = try await WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "FolioOfflineEPUB",
             encodedContentRuleList: #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]"#
-        )
+        ) else { throw FolioImportError.invalid("The EPUB offline rules could not be prepared.") }
         return try BookReader(publication: publication, data: data, passage: passage, rules: rules, initialLocator: initialLocator)
     }
 
@@ -164,11 +164,11 @@ final class BookReader: NSObject, ObservableObject, EPUBNavigatorDelegate {
         if let locator = await publication.locate(progression: min(max(progress, 0), 1)) { await move(to: locator) }
     }
 
-    func contents() async throws -> [Link] {
+    func contents() async throws -> [ReadiumShared.Link] {
         try await publication.tableOfContents().get()
     }
 
-    func openContents(_ link: Link) async {
+    func openContents(_ link: ReadiumShared.Link) async {
         onManualTurn?()
         await navigator.go(to: link, options: .init(animated: false))
     }

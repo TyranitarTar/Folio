@@ -75,7 +75,7 @@ struct ReaderContentsPanel: View {
 
     private struct Row: Identifiable {
         let id = UUID()
-        let link: Link
+        let link: ReadiumShared.Link
         let depth: Int
     }
 
@@ -102,7 +102,7 @@ struct ReaderContentsPanel: View {
         }
     }
 
-    private func flatten(_ links: [Link], depth: Int) -> [Row] {
+    private func flatten(_ links: [ReadiumShared.Link], depth: Int) -> [Row] {
         guard depth < 32 else { return [] }
         return links.flatMap { [Row(link: $0, depth: depth)] + flatten($0.children, depth: depth + 1) }
     }

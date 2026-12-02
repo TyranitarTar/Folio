@@ -44,6 +44,17 @@ the PC is running and can reach the iPhone.
 [Sideloadly FAQ](https://sideloadly.io/faq) ·
 [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/)
 
+## Download a private FolioBook
+
+Open **Add to library → Private downloads** in Folio. Create a fine-grained
+GitHub access token with access to only `TyranitarTar/Folio-Internal-Books` and
+the read-only **Contents** permission, then connect with that token in Folio.
+Folio keeps the token in the device Keychain. Tap **Download** to verify and
+import a book for offline use. The private catalogue offers the two approved
+FolioBook packages, and local Files imports are available from the same menu.
+
+[GitHub token setup](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+
 ## First device check
 
 1. Copy your existing `.foliobook` to Files and import it in Folio. Turn off
