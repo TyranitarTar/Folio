@@ -18,10 +18,8 @@ the source.
 | Private downloads | Private GitHub release access via a Keychain token, approved files checked by size and SHA-256, offline import | Download and playback on a physical iPhone |
 | Updates | Apple release checks and links to the matching GitHub release | A published, signed or sideloaded Apple release |
 
-The Windows checks use the Swift compiler in Docker for the platform-independent
-code. They cover six local FolioBook manifests, passage timing, Studio snapshot
+The macOS workflow compiled the device app with Xcode 26.6. Separate portable
+checks cover six local FolioBook manifests, passage timing, Studio snapshot
 mapping, Nero chapter metadata, reader tap zones, and 20 shared Pico/Plapre 3
-tokenizer fixtures. The Android NDK Clang compiler also checks both bindings to
-the shared Pico inference code. These checks do not build the Apple frameworks
-or produce an IPA. The macOS workflow and physical iOS/iPadOS checks are
-required before calling the Apple version ready.
+tokenizer fixtures. The Android NDK Clang compiler also checked both bindings
+to the shared Pico inference code. Physical iOS and iPadOS checks remain open.

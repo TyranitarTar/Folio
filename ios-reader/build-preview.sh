@@ -16,7 +16,7 @@ xcodebuild -project Folio.xcodeproj -scheme Folio -configuration Release \
 app="$PWD/build/DerivedData/Build/Products/Release-iphoneos/Folio.app"
 test -f "$app/Info.plist"
 test -x "$app/Folio"
-xcrun lipo -verify_arch arm64 "$app/Folio"
+xcrun lipo "$app/Folio" -verify_arch arm64
 
 stage=$(mktemp -d "$PWD/build/ipa.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
