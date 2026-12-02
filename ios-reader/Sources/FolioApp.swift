@@ -1,205 +1,315 @@
 import AVKit
+import Combine
+import ReadiumShared
 import SwiftUI
-import UniformTypeIdentifiers
 
 @main
 struct FolioApp: App {
+    @AppStorage("appAppearance") private var appearance: AppAppearance = .system
+
     var body: some Scene {
         WindowGroup {
             LibraryView()
                 .tint(Color(red: 0.63, green: 0.32, blue: 0.14))
-        }
-    }
-}
-
-struct LibraryView: View {
-    @State private var books: [LibraryBook] = []
-    @State private var selected: LibraryBook?
-    @State private var pickingFile = false
-    @State private var importing = false
-    @State private var error: String?
-    private let library = FolioLibrary()
-    private let bundleType = UTType(exportedAs: "app.folio.foliobook", conformingTo: .archive)
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if books.isEmpty {
-                    ContentUnavailableView {
-                        Label("Your library is empty", systemImage: "books.vertical")
-                    } description: {
-                        Text("Import a FolioBook from Files to read and listen offline.")
-                    } actions: {
-                        Button("Import FolioBook") { pickingFile = true }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(importing)
-                    }
-                } else {
-                    List(books) { book in
-                        Button {
-                            selected = book
-                        } label: {
-                            HStack(spacing: 14) {
-                                Image(systemName: "book.closed.fill")
-                                    .font(.title2)
-                                    .foregroundStyle(.tint)
-                                    .frame(width: 44, height: 54)
-                                    .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(book.manifest.title).font(.headline)
-                                    if let author = book.manifest.author, !author.isEmpty {
-                                        Text(author).font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                    if book.manifest.preview == true || book.manifest.incomplete == true {
-                                        Text(book.manifest.preview == true ? "Preview recording" : "Partial recording")
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                                    .accessibilityHidden(true)
-                            }
-                            .foregroundStyle(.primary)
-                        }
-                        .disabled(importing)
-                    }
-                    .listStyle(.plain)
-                }
-            }
-            .navigationTitle("Folio")
-            .toolbar {
-                if !books.isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Import FolioBook", systemImage: "plus") { pickingFile = true }
-                            .labelStyle(.iconOnly)
-                            .disabled(importing)
-                    }
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if importing {
-                    ProgressView("Importing FolioBook")
-                        .padding()
-                        .background(.regularMaterial, in: Capsule())
-                        .padding()
-                }
-            }
-            .task {
-                do {
-                    books = try await library.books()
-                } catch {
-                    self.error = error.localizedDescription
-                }
-            }
-            .fileImporter(isPresented: $pickingFile, allowedContentTypes: [bundleType]) { result in
-                switch result {
-                case .success(let url): importBook(url)
-                case .failure(let error): self.error = error.localizedDescription
-                }
-            }
-            .fullScreenCover(item: $selected) { book in
-                BookScreen(book: book)
-            }
-            .errorAlert($error)
-        }
-    }
-
-    private func importBook(_ url: URL) {
-        guard !importing else { return }
-        importing = true
-        Task {
-            defer { importing = false }
-            do {
-                let book = try await library.importBook(from: url)
-                books = try await library.books()
-                selected = book
-            } catch {
-                self.error = error.localizedDescription
-            }
+                .preferredColorScheme(appearance.scheme)
         }
     }
 }
 
 @MainActor
 struct BookScreen: View {
+    private enum Panel: String, Identifiable {
+        case chapters, contents, search, marks, notebook, style, settings, sleep, history, speech, guide, statistics, dictionary
+        var id: String { rawValue }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @StateObject private var playback: BookPlayback
+    @StateObject private var data: BookData
     @State private var reader: BookReader?
     @State private var readerError: String?
     @State private var following = true
-    @State private var showingTracks = false
+    @State private var controlsVisible = true
+    @State private var readingMode: Bool
+    @State private var panel: Panel?
+    @State private var noteLocation: Locator?
+    @State private var dictionaryTerm = ""
+    @State private var enteringNote = false
+    @State private var draftNote = ""
+    @StateObject private var activity = ReadingActivity()
     @State private var scrubbing = false
     @State private var scrubPosition = 0.0
+    @State private var awakeTask: Task<Void, Never>?
     private let book: LibraryBook
+    private let initialAnnotation: BookAnnotation?
 
-    init(book: LibraryBook) {
+    init(book: LibraryBook, preferListening: Bool, annotation: BookAnnotation? = nil) {
         self.book = book
-        _playback = StateObject(wrappedValue: BookPlayback(book: book))
+        initialAnnotation = annotation
+        let data = BookData(book: book)
+        _data = StateObject(wrappedValue: data)
+        _playback = StateObject(wrappedValue: BookPlayback(book: book, data: data))
+        _readingMode = State(initialValue: book.hasEPUB && !preferListening)
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let reader {
-                    ReadingPane(reader: reader)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let readerError {
-                    ContentUnavailableView("Unable to open the EPUB", systemImage: "book.closed",
-                                           description: Text(readerError))
-                } else {
-                    ProgressView("Opening book")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                mainContent
+                if controlsVisible, readingMode, let reader { ReadingNavigation(reader: reader) { panel = .statistics } }
+                if let modes = activity.modes { ReadingModeBar(modes: modes) }
+                if book.hasAudio, activity.modes?.isActive != true {
+                    Divider()
+                    transport
                 }
-                Divider()
-                transport
             }
             .navigationTitle(book.manifest.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(controlsVisible ? .visible : .hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Library", systemImage: "chevron.backward") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        following.toggle()
-                        updateFollow()
-                    } label: {
-                        Label(following ? "Stop following narration" : "Follow narration",
-                              systemImage: following ? "text.line.first.and.arrowtriangle.forward" : "text.alignleft")
-                    }
-                    .labelStyle(.iconOnly)
+                    toolsMenu
                 }
             }
             .task {
-                playback.open()
-                do {
-                    reader = try await BookReader.open(book, passage: playback.passage)
-                    updateFollow()
-                } catch {
-                    readerError = error.localizedDescription
+                data.change(immediate: true) {
+                    $0.lastOpened = Date()
+                    if $0.status == .new { $0.status = .reading }
+                }
+                if book.hasAudio {
+                    playback.open()
+                    if let track = initialAnnotation?.track, let position = initialAnnotation?.position {
+                        playback.selectTrack(track, at: position)
+                    }
+                }
+                if book.hasEPUB {
+                    do {
+                        let opened = try await BookReader.open(book, data: data, passage: playback.passage,
+                                                               initialLocator: initialAnnotation?.locator)
+                        reader = opened
+                        let modes = ReadingModes(reader: opened) {
+                            if book.hasAudio { playback.suspendForReadingMode() }
+                        }
+                        activity.modes = modes
+                        opened.onToggleControls = { controlsVisible.toggle() }
+                        opened.onManualTurn = { [weak modes] in
+                            modes?.pauseForNavigation()
+                            if book.hasAudio, following, playback.playing { playback.pause() }
+                            refreshAwake()
+                        }
+                        playback.beforePlay = { [weak modes] in modes?.stop() }
+                        refreshAwake()
+                    } catch { readerError = error.localizedDescription }
                 }
             }
             .onChange(of: playback.passage) { _, _ in updateFollow() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { updateFollow() }
-                if phase == .background { playback.checkpoint() }
+            .onChange(of: data.record.style) { _, style in
+                reader?.apply(style)
+                refreshAwake()
             }
-            .onDisappear { playback.close() }
-            .sheet(isPresented: $showingTracks) { chapterList }
+            .onChange(of: data.record.page) { _, _ in
+                if !playback.playing { refreshAwake() }
+            }
+            .onChange(of: data.record.passageOffset) { _, _ in playback.updatePassage() }
+            .onChange(of: [data.record.skipBack, data.record.skipForward]) { _, _ in playback.updateRemoteIntervals() }
+            .onChange(of: data.record.annotations.count) { _, _ in reader?.updateAnnotations() }
+            .onChange(of: following) { _, _ in updateFollow() }
+            .onChange(of: activity.modes?.running) { _, _ in refreshAwake() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    updateFollow()
+                    refreshAwake()
+                } else {
+                    activity.modes?.pauseGuided()
+                    data.flush()
+                    playback.checkpoint()
+                    refreshAwake()
+                }
+            }
+            .onDisappear {
+                awakeTask?.cancel()
+                UIApplication.shared.isIdleTimerDisabled = false
+                reader?.onToggleControls = nil
+                reader?.onManualTurn = nil
+                activity.modes?.stop()
+                playback.close()
+                data.flush()
+            }
+            .sheet(item: $panel) { panelView($0) }
+            .alert("Add note", isPresented: $enteringNote) {
+                TextField("Note", text: $draftNote)
+                Button("Save") {
+                    if let reader, let noteLocation, !draftNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        reader.addAnnotation(.note, at: noteLocation, note: draftNote)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
             .errorAlert($playback.error)
+            .errorAlert($data.error)
+            .errorAlert($activity.error)
+        }
+    }
+
+    @ViewBuilder private var mainContent: some View {
+        if readingMode {
+            if let reader {
+                ReadingPane(reader: reader)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let readerError {
+                ContentUnavailableView("Unable to open the EPUB", systemImage: "book.closed",
+                                       description: Text(readerError))
+            } else {
+                ProgressView("Opening book")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            ScrollView {
+                VStack(spacing: 20) {
+                    LibraryCover(book: book)
+                        .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                        .frame(maxWidth: 225, maxHeight: 310)
+                    Text(book.manifest.title).font(.title2.bold()).multilineTextAlignment(.center)
+                    if let author = book.manifest.author, !author.isEmpty {
+                        Text(author).foregroundStyle(.secondary)
+                    }
+                    if book.hasAudio {
+                        ProgressView(value: playback.bookPosition, total: max(1, playback.bookDuration))
+                            .accessibilityLabel("Audiobook progress")
+                        Text("\(FolioTime.label((playback.bookDuration - playback.bookPosition) / Double(playback.speed))) remaining")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: 440)
+                .padding()
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var toolsMenu: some View {
+        Menu {
+            if book.hasAudio, book.hasEPUB {
+                Button(readingMode ? "Show player" : "Read book", systemImage: readingMode ? "headphones" : "book") {
+                    readingMode.toggle()
+                    controlsVisible = true
+                    if readingMode, let cue = playback.passage { reader?.follow(cue) }
+                    refreshAwake()
+                }
+                Toggle("Follow recorded narration", isOn: $following)
+            }
+            if let reader, readingMode {
+                Button("Contents", systemImage: "list.bullet") { panel = .contents }
+                Button("Find in book", systemImage: "magnifyingglass") { panel = .search }
+                Button("Appearance", systemImage: "textformat.size") { panel = .style }
+                Button("Bookmark page", systemImage: "bookmark") {
+                    if let location = reader.currentLocator() { reader.addAnnotation(.bookmark, at: location) }
+                }
+                Button("Highlight selection", systemImage: "highlighter") {
+                    if let location = reader.navigator.currentSelection?.locator { reader.addAnnotation(.highlight, at: location) }
+                }
+                Button("Add reading note", systemImage: "note.text") {
+                    noteLocation = reader.currentLocator(preferSelection: true)
+                    draftNote = ""
+                    enteringNote = noteLocation != nil
+                }
+                if let selection = reader.navigator.currentSelection?.locator.text.highlight, !selection.isEmpty {
+                    Button("Look up selection", systemImage: "text.magnifyingglass") {
+                        dictionaryTerm = selection
+                        panel = .dictionary
+                    }
+                    Button("Translate selection to English", systemImage: "character.book.closed") {
+                        var url = URLComponents(string: "https://translate.google.com/")!
+                        url.queryItems = [URLQueryItem(name: "sl", value: "auto"), URLQueryItem(name: "tl", value: "en"),
+                                          URLQueryItem(name: "text", value: String(selection.prefix(2_000)))]
+                        if let destination = url.url { openURL(destination) }
+                    }
+                }
+                Button("Read aloud", systemImage: "speaker.wave.2") { panel = .speech }
+                Button("Guided reading", systemImage: "text.line.first.and.arrowtriangle.forward") { panel = .guide }
+            }
+            if book.hasAudio {
+                Button("Sleep timer", systemImage: "moon") { panel = .sleep }
+                Button("Listening history", systemImage: "clock") { panel = .history }
+                Button("Playback settings", systemImage: "slider.horizontal.3") { panel = .settings }
+                Button("Bookmark playback", systemImage: "bookmark") { addAudioAnnotation(.bookmark) }
+                if playback.passage != nil {
+                    Button("Save current passage", systemImage: "quote.opening") { addAudioAnnotation(.quote) }
+                }
+            }
+            Button("Bookmarks and highlights", systemImage: "bookmark.square") { panel = .marks }
+            Button("Notebook", systemImage: "note.text") { panel = .notebook }
+        } label: {
+            Label("Book options", systemImage: "ellipsis.circle")
+        }
+    }
+
+    @ViewBuilder private func panelView(_ selection: Panel) -> some View {
+        switch selection {
+        case .chapters: AudioChaptersPanel(playback: playback, data: data)
+        case .contents: if let reader { ReaderContentsPanel(reader: reader) }
+        case .search: if let reader { ReaderSearchPanel(reader: reader) }
+        case .style: ReadingStylePanel(data: data)
+        case .marks: BookAnnotationsPanel(data: data, open: openAnnotation)
+        case .notebook: NotebookPanel(book: book, data: data, timestamp: book.hasAudio ? audioTimestamp : nil)
+        case .settings: AudioSettingsPanel(data: data)
+        case .sleep: AudioSleepPanel(playback: playback)
+        case .history: ListeningHistoryPanel(data: data) { playback.selectTrack($0.track, at: $0.seconds) }
+        case .speech: if let modes = activity.modes { SpeechPanel(modes: modes) }
+        case .guide: if let modes = activity.modes { GuidePanel(modes: modes, data: data) }
+        case .statistics: if let reader { ReadingStatsPanel(reader: reader) }
+        case .dictionary: FolioPanel(title: "Dictionary") { BookDictionary(term: dictionaryTerm) }
+        }
+    }
+
+    private var audioTimestamp: String {
+        "[C\(playback.chapterNumber) \(FolioTime.label(playback.position))]"
+    }
+
+    private func addAudioAnnotation(_ kind: BookAnnotation.Kind) {
+        let annotation = BookAnnotation(kind: kind, track: playback.track, position: playback.position,
+                                        quote: kind == .quote ? playback.passage?.text ?? "" : "")
+        data.change(immediate: true) { $0.annotations.append(annotation) }
+    }
+
+    private func openAnnotation(_ annotation: BookAnnotation) {
+        if let track = annotation.track, let position = annotation.position, book.hasAudio {
+            playback.selectTrack(track, at: position)
+        } else if let json = annotation.locator, let location = try? Locator(jsonString: json), let reader {
+            readingMode = true
+            playback.pause()
+            Task { await reader.move(to: location) }
+        }
+    }
+
+    private func refreshAwake() {
+        awakeTask?.cancel()
+        let minutes = data.record.style.awakeMinutes
+        let guiding = activity.modes?.mode == .guided && activity.modes?.running == true
+        UIApplication.shared.isIdleTimerDisabled = readingMode && scenePhase == .active && (minutes != 0 || guiding)
+        if readingMode && scenePhase == .active && minutes > 0 && !guiding {
+            awakeTask = Task {
+                try? await Task.sleep(for: .seconds(minutes * 60))
+                if !Task.isCancelled { UIApplication.shared.isIdleTimerDisabled = false }
+            }
         }
     }
 
     private var transport: some View {
         VStack(spacing: 8) {
-            if let passage = playback.passage {
-                Text(passage.text)
-                    .font(.subheadline)
-                    .lineLimit(2, reservesSpace: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel("Current passage: \(passage.text)")
+            if book.hasEPUB {
+                ScrollView {
+                    Text(playback.passage?.text ?? "")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 42)
+                .accessibilityLabel("Current passage: \(playback.passage?.text ?? "")")
             }
             Slider(value: Binding(
                 get: { scrubbing ? scrubPosition : playback.position },
@@ -213,30 +323,33 @@ struct BookScreen: View {
                 scrubbing = editing
             })
             .accessibilityLabel("Playback position")
-            .accessibilityValue(Self.clock(scrubbing ? scrubPosition : playback.position))
+            .accessibilityValue(FolioTime.label(scrubbing ? scrubPosition : playback.position))
+            .disabled(data.record.protectedChapterSeeking)
             .accessibilityAdjustableAction { direction in
                 switch direction {
-                case .increment: playback.skip(by: 10)
-                case .decrement: playback.skip(by: -10)
+                case .increment: playback.skip(by: data.record.skipForward)
+                case .decrement: playback.skip(by: -data.record.skipBack)
                 @unknown default: break
                 }
             }
             HStack {
-                Text(Self.clock(scrubbing ? scrubPosition : playback.position))
+                Text(FolioTime.label(scrubbing ? scrubPosition : playback.position))
                 Spacer()
-                Text(Self.clock(playback.chapter.duration))
+                Text(playback.marker?.title ?? playback.chapter.title).lineLimit(1)
+                Spacer()
+                Text(FolioTime.label(playback.chapter.duration))
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 Button {
-                    showingTracks = true
+                    panel = .chapters
                 } label: {
                     Image(systemName: "list.bullet").frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("Audio tracks")
                 Spacer(minLength: 0)
-                transportButton("gobackward.10", label: "Back 10 seconds") { playback.skip(by: -10) }
+                transportButton("gobackward", label: "Back \(Int(data.record.skipBack)) seconds") { playback.skip(by: -data.record.skipBack) }
                 Button {
                     if playback.playing { playback.pause() } else { playback.play() }
                 } label: {
@@ -246,7 +359,7 @@ struct BookScreen: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .accessibilityLabel(playback.playing ? "Pause" : "Play")
-                transportButton("goforward.30", label: "Forward 30 seconds") { playback.skip(by: 30) }
+                transportButton("goforward", label: "Forward \(Int(data.record.skipForward)) seconds") { playback.skip(by: data.record.skipForward) }
                 Spacer(minLength: 0)
                 Menu {
                     ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2, 2.5, 3], id: \.self) { value in
@@ -266,30 +379,6 @@ struct BookScreen: View {
         .background(.bar)
     }
 
-    private var chapterList: some View {
-        NavigationStack {
-            List(book.manifest.chapters.indices, id: \.self) { index in
-                Button {
-                    playback.selectTrack(index)
-                    showingTracks = false
-                } label: {
-                    HStack {
-                        Text(book.manifest.chapters[index].title)
-                        Spacer()
-                        if index == playback.track { Image(systemName: "checkmark") }
-                    }
-                }
-            }
-            .navigationTitle("Audio tracks")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showingTracks = false }
-                }
-            }
-        }
-    }
-
     private func transportButton(_ image: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: image).font(.title3).frame(width: 44, height: 44)
@@ -298,14 +387,41 @@ struct BookScreen: View {
     }
 
     private func updateFollow() {
-        guard scenePhase == .active else { return }
+        guard scenePhase == .active, readingMode, activity.modes?.isActive != true else { return }
         reader?.follow(following ? playback.passage : nil)
     }
 
     private func speedLabel(_ value: Float) -> String { value.formatted() + "×" }
 
-    private static func clock(_ interval: Double) -> String {
-        let seconds = Int(interval.rounded(.down))
+}
+
+private struct BookDictionary: UIViewControllerRepresentable {
+    let term: String
+    func makeUIViewController(context: Context) -> UIReferenceLibraryViewController {
+        UIReferenceLibraryViewController(term: term)
+    }
+    func updateUIViewController(_ controller: UIReferenceLibraryViewController, context: Context) {}
+}
+
+@MainActor
+private final class ReadingActivity: ObservableObject {
+    @Published var modes: ReadingModes? {
+        didSet {
+            forwarding = modes?.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+            failures = modes?.$error.compactMap { $0 }.sink { [weak self] value in
+                self?.error = value
+            }
+        }
+    }
+    @Published var error: String?
+    private var forwarding: AnyCancellable?
+    private var failures: AnyCancellable?
+}
+
+enum FolioTime {
+    static func label(_ interval: Double) -> String {
+        guard interval.isFinite else { return "0:00" }
+        let seconds = Int(max(0, interval.rounded(.down)))
         let hours = seconds / 3_600
         if hours > 0 { return String(format: "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60) }
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
@@ -317,7 +433,7 @@ private struct AirPlayPicker: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
-private extension View {
+extension View {
     func errorAlert(_ message: Binding<String?>) -> some View {
         alert("Folio", isPresented: Binding(get: { message.wrappedValue != nil },
                                             set: { if !$0 { message.wrappedValue = nil } })) {

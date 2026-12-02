@@ -9,20 +9,31 @@ packages:
   ZIPFoundation:
     url: https://github.com/readium/ZIPFoundation.git
     exactVersion: "3.0.1"
+  SherpaOnnx:
+    url: https://github.com/k2-fsa/sherpa-onnx.git
+    exactVersion: "1.13.8"
 targets:
   Folio:
     type: application
     platform: iOS
     sources:
       - Sources
+      - Native
+      - path: ../app/src/main/assets/voice-packs.json
+        buildPhase: resources
+      - path: ../app/src/main/assets/sample.epub
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.folio.reader.ios.preview
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: Info.plist
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../app/src/main/cpp/pico/include"
+        SWIFT_OBJC_BRIDGING_HEADER: Native/FolioNative.h
     dependencies:
       - package: Readium
         product: ReadiumShared
@@ -32,6 +43,8 @@ targets:
         product: ReadiumStreamer
       - package: ZIPFoundation
         product: ReadiumZIPFoundation
+      - package: SherpaOnnx
+        product: sherpa-onnx
 schemes:
   Folio:
     build:

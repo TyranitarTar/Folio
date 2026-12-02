@@ -1,6 +1,6 @@
 import Foundation
 
-struct FolioBook: Decodable, Sendable {
+struct FolioBook: Codable, Sendable {
     let format: String
     let version: Int
     let title: String
@@ -10,13 +10,18 @@ struct FolioBook: Decodable, Sendable {
     let preview: Bool?
     let incomplete: Bool?
     let chapters: [Chapter]
+    var editionId: String? = nil
+    var revision: Int? = nil
+    var revisionId: String? = nil
 
-    struct Chapter: Decodable, Sendable {
+    struct Chapter: Codable, Sendable {
         let file: String
         let title: String
         let durationMs: Int
         let audioSha256: String?
         let cues: [Cue]
+        var chapterId: String? = nil
+        var markers: [ChapterMarker]? = nil
 
         var duration: Double { Double(durationMs) / 1_000 }
 
@@ -37,7 +42,14 @@ struct FolioBook: Decodable, Sendable {
         }
     }
 
-    struct Cue: Decodable, Equatable, Sendable {
+    struct ChapterMarker: Codable, Equatable, Identifiable, Sendable {
+        let title: String
+        let startMs: Int
+        var id: Int { startMs }
+        var start: Double { Double(startMs) / 1_000 }
+    }
+
+    struct Cue: Codable, Equatable, Sendable {
         let startMs: Int
         let endMs: Int
         let href: String
@@ -54,6 +66,20 @@ struct FolioBook: Decodable, Sendable {
         guard book.format == "folio-audiobook", book.version == 1, book.epub == "book.epub",
               Self.isDigest(book.sourceSha256), (1...256).contains(book.chapters.count) else {
             throw FolioImportError.invalid("This FolioBook manifest or version is unsupported.")
+        }
+        if let editionId = book.editionId {
+            guard editionId.hasPrefix("folio-"), isDigest(String(editionId.dropFirst(6))),
+                  let revision = book.revision, revision > 0,
+                  let revisionId = book.revisionId, isDigest(revisionId), book.incomplete != nil else {
+                throw FolioImportError.invalid("The Studio snapshot identity is invalid.")
+            }
+            let identities = book.chapters.compactMap(\.chapterId)
+            guard identities.count == book.chapters.count, Set(identities).count == identities.count,
+                  book.chapters.allSatisfy({ $0.audioSha256 != nil }) else {
+                throw FolioImportError.invalid("The Studio snapshot track identities are invalid.")
+            }
+        } else if book.revision != nil || book.revisionId != nil {
+            throw FolioImportError.invalid("The Studio snapshot identity is incomplete.")
         }
 
         var audioPaths = Set<String>()
@@ -81,6 +107,11 @@ struct FolioBook: Decodable, Sendable {
             }
         }
         return book
+    }
+
+    static func local(title: String, author: String?, source: String, hasEPUB: Bool, tracks: [Chapter]) -> Self {
+        Self(format: "folio-local-media", version: 1, title: title, author: author,
+             sourceSha256: source, epub: hasEPUB ? "book.epub" : "", preview: nil, incomplete: nil, chapters: tracks)
     }
 
     static func isRelativePath(_ value: String) -> Bool {

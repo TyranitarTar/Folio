@@ -1,16 +1,20 @@
 # Folio for iPhone and iPad
 
-The first device preview opens a local version-1 FolioBook and reads its original
-EPUB in Readium. The player follows the recorded passage using the bundle's
-existing timing data. Import copies the book into private app storage, checks the
-EPUB checksum and any supplied audio checksums, and preserves a separate listening
-position for each imported package. A book opens paused at its saved position.
+Folio targets iOS and iPadOS 17 and later. Import local EPUBs, FolioBooks,
+individual audiobooks, and audiobook folders from Files. The reader uses
+Readium Swift and the original EPUB bytes. Recorded narration follows the
+FolioBook's sentence cues, and the player restores its position paused.
+Studio snapshot updates verify edition identity and keep saved positions when
+they can be mapped to the revised audio. M4B chapter navigation uses Apple media
+metadata with a Nero chapter-list fallback.
 
-The app targets iOS and iPadOS 17 and later. This preview uses the same package
-format as Android and Studio. The iOS app uses SwiftUI, Readium Swift and
-AVFoundation. Each byte-distinct import is a separate recording in this preview,
-including newer Studio snapshots. The player shows the package's audio tracks.
-A single-file M4B is displayed as one track.
+The source includes library views, shelves, filters and history, reading
+appearance and navigation controls, search, bookmarks, highlights, notebooks,
+listening sessions, timed and chapter sleep, backups, Apple speech and guided
+reading. Voice packs reuse Folio's existing download catalogue and checksums.
+The Apple target shares the Pico and Plapre 3 native inference core with Android
+and uses sherpa-onnx for Kokoro and Supertonic. See [port status](PARITY.md) for
+what has been checked and what still differs from Android.
 
 ## Build the device preview
 
@@ -20,7 +24,8 @@ On macOS with Xcode and XcodeGen, run from the Folio repository root:
 bash ios-reader/build-preview.sh
 ```
 
-The script runs the manifest and passage checks, builds the arm64 device app,
+The script runs the compiled data-format, chapter, navigation and tokenizer
+checks, builds the arm64 device app,
 and packages an unsigned `Folio-iOS-preview.ipa` and SHA-256 file under
 `ios-reader/build/artifacts/`. The GitHub Actions workflow runs the same script
 and attaches both files to its run. XcodeGen can also generate
@@ -50,6 +55,11 @@ the PC is running and can reach the iPhone.
    AirPlay picker with a receiver on the same network.
 4. Pause, close Folio, and reopen the same book. Check the saved track and
    time, and confirm the player stays paused until Play is tapped.
+5. Import an ordinary EPUB, then add a bookmark, highlight, and notebook entry.
+   Export a backup and restore it into a clean test installation.
+6. Exercise Apple speech and guided reading. Download and exercise each
+   installed offline voice, check resume, and test background playback.
 
-Private books and recordings stay in Files and the local library. The source,
-build and CI checks contain synthetic test text only.
+Private books and recordings stay in Files and the local library. The source
+and hosted CI include Folio's original sample and synthetic test cases. The
+optional local manifest checks can use a user's exports without publishing them.

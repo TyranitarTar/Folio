@@ -5,8 +5,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 mkdir -p build
 xcodegen generate --spec project.yml
 
-xcrun swiftc Sources/FolioBook.swift Checks/ManifestCheck.swift -o build/manifest-check
-build/manifest-check "$@"
+xcrun swiftc Sources/FolioBook.swift Sources/SnapshotTrackMapping.swift Sources/NeroChapters.swift Sources/PicoTokenizer.swift Sources/ReaderTapZones.swift \
+    Checks/ManifestCheck.swift -o build/manifest-check
+FOLIO_TOKEN_FIXTURES="$PWD/../app/src/test/resources" build/manifest-check "$@"
 
 xcodebuild -project Folio.xcodeproj -scheme Folio -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$PWD/build/DerivedData" \
