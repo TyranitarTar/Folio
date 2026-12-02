@@ -1,0 +1,5 @@
+/Folio.xcodeproj/
+/build/
+/.build/
+/DerivedData/
+*.xcuserstate

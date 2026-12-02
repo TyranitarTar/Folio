@@ -1,0 +1,41 @@
+name: Folio
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  Readium:
+    url: https://github.com/readium/swift-toolkit.git
+    exactVersion: "3.8.0"
+  ZIPFoundation:
+    url: https://github.com/readium/ZIPFoundation.git
+    exactVersion: "3.0.1"
+targets:
+  Folio:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.folio.reader.ios.preview
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: Info.plist
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - package: Readium
+        product: ReadiumShared
+      - package: Readium
+        product: ReadiumNavigator
+      - package: Readium
+        product: ReadiumStreamer
+      - package: ZIPFoundation
+        product: ReadiumZIPFoundation
+schemes:
+  Folio:
+    build:
+      targets:
+        Folio: all
+    run:
+      config: Debug
