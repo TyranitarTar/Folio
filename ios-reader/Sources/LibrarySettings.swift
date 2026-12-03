@@ -101,7 +101,7 @@ struct LibrarySettings: View {
                     NavigationLink("Version history") {
                         List {
                             Section("0.2.1 · Library and player") {
-                                Text("The Android Folio library layout, reader shortcuts, and audiobook controls now guide the Apple interface. Folio also supports picking books that Files providers label as generic data.")
+                                Text("Android-style library navigation, reader shortcuts, and audiobook controls. FolioBook downloads work from the library without signing in, and the Files picker supports books labelled as generic data.")
                             }
                             Section("0.2.0 · Apple preview") {
                                 Text("Local EPUB and audiobook library, reading controls, marks and notebook, Apple speech and guided reading, sleep timers, listening history, and backups.")

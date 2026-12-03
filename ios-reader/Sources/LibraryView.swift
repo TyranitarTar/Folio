@@ -4,12 +4,13 @@ import UniformTypeIdentifiers
 @MainActor
 struct LibraryView: View {
     private enum LibrarySection: String {
-        case books = "eBooks", audio = "Audiobooks", history = "History", more = "More"
+        case books = "eBooks", audio = "Audiobooks", browse = "Browse", history = "History", more = "More"
 
         var symbol: String {
             switch self {
             case .books: "books.vertical"
             case .audio: "headphones"
+            case .browse: "globe"
             case .history: "clock"
             case .more: "ellipsis"
             }
@@ -66,7 +67,8 @@ struct LibraryView: View {
     @State private var newShelf = ""
     @State private var showingSettings = false
     @State private var showingSaved = false
-    @State private var showingDownloads = false
+    @State private var showingVoicePacks = false
+    @AppStorage("appAppearance") private var appearance: AppAppearance = .system
     @AppStorage("libraryLayout") private var layout: Layout = .comfortable
     @AppStorage("librarySort") private var sort: Sort = .title
     @AppStorage("folioShelves") private var shelfData = Data()
@@ -87,7 +89,7 @@ struct LibraryView: View {
             let inSection = switch section {
             case .books: book.hasEPUB
             case .audio: book.hasAudio
-            case .history, .more: false
+            case .browse, .history, .more: false
             }
             return inSection && (status == nil || status == record.status) &&
                 (shelf.map { record.shelves.contains($0) } ?? true) &&
@@ -140,8 +142,8 @@ struct LibraryView: View {
             .sheet(isPresented: $showingSettings) {
                 LibrarySettings(library: library, books: books) { await reload() }
             }
-            .sheet(isPresented: $showingDownloads) {
-                BookDownloadsPanel(library: library, books: books) { await reload() }
+            .sheet(isPresented: $showingVoicePacks) {
+                FolioPanel(title: "Voice packs") { VoicePacksPanel() }
             }
             .sheet(isPresented: $showingSaved, onDismiss: presentPendingBook) {
                 FolioPanel(title: "Saved highlights and quotes") {
@@ -230,8 +232,14 @@ struct LibraryView: View {
         VStack(spacing: 0) {
             libraryHeader
             if section == .books || section == .audio { statusTabs }
-            if section == .more { morePage }
-            else { entries }
+            switch section {
+            case .more: morePage
+            case .browse:
+                BookDownloadsPanel(library: library, books: books, onChange: { await reload() }) { book, listening in
+                    selected = BookDestination(book: book, listening: listening)
+                }
+            case .books, .audio, .history: entries
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(FolioColors.surface.ignoresSafeArea())
@@ -275,7 +283,7 @@ struct LibraryView: View {
                     }
                 } else { Text(section.rawValue).font(.title2) }
                 Spacer(minLength: 4)
-                if section != .more {
+                if section == .books || section == .audio || section == .history {
                     headerButton("Search library", symbol: "magnifyingglass") { searching = true; searchFocused = true }
                 }
                 if section == .books || section == .audio {
@@ -339,6 +347,7 @@ struct LibraryView: View {
         HStack(spacing: 0) {
             libraryTab(.books)
             libraryTab(.audio)
+            libraryTab(.browse)
             libraryTab(.more)
         }
         .padding(.top, 5)
@@ -392,15 +401,45 @@ struct LibraryView: View {
     }
 
     private var morePage: some View {
-        List {
-            Button("History", systemImage: "clock") { switchSection(.history) }
-            Button("Saved highlights and quotes", systemImage: "quote.opening") { showingSaved = true }
-            Button("Private downloads", systemImage: "arrow.down.circle") { showingDownloads = true }
-            Button("Settings and storage", systemImage: "gearshape") { showingSettings = true }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                moreAction("Reading history", detail: "Your recently opened books", symbol: "clock") { switchSection(.history) }
+                moreAction("Saved highlights and quotes", detail: "Passages saved from your books", symbol: "quote.opening") { showingSaved = true }
+                moreAction("FolioBook downloads", detail: "eBooks with synchronized audiobooks", symbol: "arrow.down.circle") { switchSection(.browse) }
+                moreAction("Voice packs", detail: "Listen to samples and download offline voices", symbol: "waveform") { showingVoicePacks = true }
+                moreAction("Settings and storage", detail: "Shelves, backups and app updates", symbol: "gearshape") { showingSettings = true }
+                Divider().padding(.vertical, 12)
+                Text("App theme").font(.subheadline.weight(.semibold)).padding(.bottom, 8)
+                    .accessibilityAddTraits(.isHeader)
+                Picker("App theme", selection: $appearance) {
+                    ForEach(AppAppearance.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            .padding(16)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .tint(FolioColors.ink)
+    }
+
+    private func moreAction(_ title: String, detail: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .foregroundStyle(FolioColors.accent)
+                    .frame(width: 26)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(FolioColors.ink)
+                    Text(detail).font(.subheadline).foregroundStyle(FolioColors.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 11)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder private var entries: some View {
@@ -414,7 +453,6 @@ struct LibraryView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .safeAreaPadding(.bottom, section == .history ? 0 : 70)
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: layout == .compact ? 76 : 105), spacing: 9)],
@@ -425,7 +463,6 @@ struct LibraryView: View {
                     }
                 }
                 .padding(12)
-                .padding(.bottom, 68)
             }
         }
     }
@@ -496,10 +533,18 @@ struct LibraryView: View {
             Button { selectEntry(book) } label: {
                 LibraryCover(book: book, fillsFrame: true)
                     .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                    .overlay(alignment: .bottom) {
-                        if let progress = records[book.id]?.progress, progress > 0, section == .books {
-                            ProgressView(value: progress).progressViewStyle(.linear)
-                                .accessibilityLabel("Reading progress")
+                    .overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            if let label = progressLabel(for: book) {
+                                Text(label).font(.caption2.weight(.semibold)).lineLimit(1)
+                                    .padding(.horizontal, 6).padding(.vertical, 3)
+                                    .background(FolioColors.selected, in: RoundedRectangle(cornerRadius: 4))
+                                    .padding(.leading, 5)
+                            }
+                            if let progress = records[book.id]?.progress, progress > 0, section == .books {
+                                ProgressView(value: progress).progressViewStyle(.linear)
+                                    .accessibilityLabel("Reading progress")
+                            }
                         }
                     }
                     .overlay(alignment: .topLeading) {
@@ -622,7 +667,7 @@ struct LibraryView: View {
         Button("EPUB or FolioBook", systemImage: "book") { choose(.book) }
         Button("Audiobook files", systemImage: "waveform") { choose(.audiobook) }
         Button("Audiobook folder", systemImage: "folder") { choose(.folder) }
-        Button("Private downloads", systemImage: "arrow.down.circle") { showingDownloads = true }
+        Button("FolioBook downloads", systemImage: "arrow.down.circle") { switchSection(.browse) }
         if let sample = Bundle.main.url(forResource: "sample", withExtension: "epub") {
             Button("Open Folio sample", systemImage: "text.book.closed") { importFiles([sample], kind: .book) }
         }
@@ -815,8 +860,17 @@ struct LibraryCover: View {
                             .frame(width: proxy.size.width, height: proxy.size.height)
                     }
                 } else {
-                    Image(systemName: book.hasEPUB ? "book.closed.fill" : "headphones")
-                        .font(.title2).foregroundStyle(FolioColors.accentInk)
+                    GeometryReader { proxy in
+                        if proxy.size.width >= 76 {
+                            Text(book.manifest.title).font(.caption.weight(.semibold))
+                                .lineLimit(4).multilineTextAlignment(.center)
+                                .padding(9).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            Image(systemName: book.hasEPUB ? "book.closed" : "headphones")
+                                .font(.title3).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .foregroundStyle(FolioColors.accentInk)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))

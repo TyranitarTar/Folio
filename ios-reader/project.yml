@@ -22,6 +22,8 @@ targets:
       - Resources
       - path: ../app/src/main/assets/voice-packs.json
         buildPhase: resources
+      - path: ../app/src/main/assets/foliobook-catalogue.json
+        buildPhase: resources
       - path: ../app/src/main/assets/sample.epub
         buildPhase: resources
     settings:

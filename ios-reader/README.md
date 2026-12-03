@@ -44,16 +44,13 @@ the PC is running and can reach the iPhone.
 [Sideloadly FAQ](https://sideloadly.io/faq) ·
 [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/)
 
-## Download a private FolioBook
+## Download a FolioBook
 
-Open **Add to library → Private downloads** in Folio. Create a fine-grained
-GitHub access token with access to only `TyranitarTar/Folio-Internal-Books` and
-the read-only **Contents** permission, then connect with that token in Folio.
-Folio keeps the token in the device Keychain. Tap **Download** to verify and
-import a book for offline use. The private catalogue offers the two approved
-FolioBook packages, and local Files imports are available from the same menu.
-
-[GitHub token setup](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+Open **Browse** to find *Fourth Wing* and *Silvercloak: Profetien*. Tap
+**Download** to fetch the book from Folio's public GitHub release. Folio checks
+the size and checksum, then imports the eBook and linked audiobook. Use **Read**
+or **Listen** in Browse or open the book from your library. Imported content
+is available offline. You can also import other FolioBooks from Files.
 
 ## First device check
 

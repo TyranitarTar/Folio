@@ -8,6 +8,7 @@ on:
       - '.github/workflows/ios-preview.yml'
       - 'app/src/main/cpp/pico/**'
       - 'app/src/main/assets/voice-packs.json'
+      - 'app/src/main/assets/foliobook-catalogue.json'
 
 permissions:
   contents: read
