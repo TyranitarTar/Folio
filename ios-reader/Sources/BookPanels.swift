@@ -37,13 +37,13 @@ struct FolioPanel<Content: View>: View {
 @MainActor
 struct ReadingNavigation: View {
     @ObservedObject var reader: BookReader
+    let openContents: () -> Void
+    let saveBookmark: () -> Void
     let openStatistics: () -> Void
     @State private var draft: Double?
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button("Previous page", systemImage: "chevron.left") { Task { await reader.move(forward: false) } }
-                .labelStyle(.iconOnly)
+        VStack(spacing: 0) {
             Slider(value: Binding(get: { draft ?? reader.progress }, set: { draft = $0 }),
                    in: 0...1, onEditingChanged: { editing in
                        if !editing, let draft {
@@ -52,16 +52,38 @@ struct ReadingNavigation: View {
                        }
                    })
                 .accessibilityLabel("Reading progress")
-            Button(reader.renderedPage ?? (draft ?? reader.progress).formatted(.percent.precision(.fractionLength(0))),
-                   action: openStatistics)
-                .monospacedDigit()
+            HStack(spacing: 2) {
+                control("Contents", symbol: "list.bullet", action: openContents)
+                control("Save bookmark", symbol: "bookmark", action: saveBookmark)
+                Button(action: openStatistics) {
+                    Label(reader.renderedPage ?? (draft ?? reader.progress).formatted(.percent.precision(.fractionLength(0))),
+                          systemImage: "info.circle")
+                        .font(.caption.monospacedDigit()).foregroundStyle(FolioColors.muted)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 .accessibilityHint("Shows reading statistics")
-            Button("Next page", systemImage: "chevron.right") { Task { await reader.move(forward: true) } }
-                .labelStyle(.iconOnly)
+                control("Previous page", symbol: "chevron.backward") { Task { await reader.move(forward: false) } }
+                control("Next page", symbol: "chevron.forward") { Task { await reader.move(forward: true) } }
+            }
         }
-        .padding(.horizontal)
-        .padding(.vertical, 7)
-        .background(.bar)
+        .padding(.horizontal, 12)
+        .padding(.top, 5)
+        .background(FolioColors.surface)
+    }
+
+    private func control(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .foregroundStyle(FolioColors.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 }
 

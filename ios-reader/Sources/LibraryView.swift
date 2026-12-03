@@ -3,7 +3,25 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct LibraryView: View {
-    private enum LibrarySection: String, CaseIterable { case books = "Books", audio = "Audiobooks", history = "History" }
+    private enum LibrarySection: String {
+        case books = "eBooks", audio = "Audiobooks", history = "History", more = "More"
+
+        var symbol: String {
+            switch self {
+            case .books: "books.vertical"
+            case .audio: "headphones"
+            case .history: "clock"
+            case .more: "ellipsis"
+            }
+        }
+    }
+
+    private struct BookDestination: Identifiable {
+        let book: LibraryBook
+        let listening: Bool
+        var mark: BookAnnotation? = nil
+        var id: String { book.id }
+    }
     private enum Layout: String, CaseIterable { case list = "List", comfortable = "Comfortable grid", compact = "Compact grid" }
     private enum Sort: String, CaseIterable { case title = "Title", author = "Author", recent = "Last opened" }
     private enum ImportKind: String, Identifiable {
@@ -11,23 +29,31 @@ struct LibraryView: View {
         var id: String { rawValue }
         var types: [UTType] {
             switch self {
-            case .book: [.epub, UTType(exportedAs: "app.folio.foliobook", conformingTo: .archive)]
+            // Some file providers only identify FolioBooks as generic data.
+            case .book: [.data]
             case .audiobook: [.audio, UTType(filenameExtension: "m4b") ?? .audio]
             case .folder: [.folder]
             }
         }
     }
 
+    private enum BookFile: String {
+        case epub, foliobook, zip
+    }
+
     @State private var section: LibrarySection = .books
     @State private var books: [LibraryBook] = []
     @State private var records: [String: BookRecord] = [:]
-    @State private var selected: LibraryBook?
-    @State private var selectedMark: BookAnnotation?
+    @State private var selected: BookDestination?
+    @State private var pendingOpen: BookDestination?
+    @State private var details: LibraryBook?
     @State private var importKind: ImportKind = .book
     @State private var pickingFile = false
     @State private var importing = false
     @State private var error: String?
     @State private var search = ""
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
     @State private var status: ReadingStatus?
     @State private var shelf: String?
     @State private var onlyAnnotated = false
@@ -55,16 +81,17 @@ struct LibraryView: View {
     private var visibleBooks: [LibraryBook] {
         books.filter { book in
             let record = records[book.id] ?? BookRecord()
+            let matchesSearch = search.isEmpty || book.manifest.title.localizedCaseInsensitiveContains(search) ||
+                (book.manifest.author ?? "").localizedCaseInsensitiveContains(search)
+            if section == .history { return record.lastOpened != nil && matchesSearch }
             let inSection = switch section {
             case .books: book.hasEPUB
             case .audio: book.hasAudio
-            case .history: record.lastOpened != nil
+            case .history, .more: false
             }
             return inSection && (status == nil || status == record.status) &&
                 (shelf.map { record.shelves.contains($0) } ?? true) &&
-                (!onlyAnnotated || !record.annotations.isEmpty || !record.notebook.isEmpty) &&
-                (search.isEmpty || book.manifest.title.localizedCaseInsensitiveContains(search) ||
-                    (book.manifest.author ?? "").localizedCaseInsensitiveContains(search))
+                (!onlyAnnotated || !record.annotations.isEmpty || !record.notebook.isEmpty) && matchesSearch
         }
         .sorted { first, second in
             switch section == .history ? .recent : sort {
@@ -80,34 +107,9 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                sectionPicker
-                if status != nil || shelf != nil || onlyAnnotated {
-                    HStack {
-                        Text([status?.title, shelf, onlyAnnotated ? "With annotations" : nil]
-                            .compactMap { $0 }.joined(separator: " · "))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Clear filters") {
-                            status = nil
-                            shelf = nil
-                            onlyAnnotated = false
-                        }
-                    }
-                    .font(.subheadline)
-                    .padding([.horizontal, .bottom])
-                }
-                entries
-            }
-            .navigationTitle("Folio")
-            .searchable(text: $search, prompt: "Title or author")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if selecting { selectionMenu }
-                    else { importMenu }
-                }
-                ToolbarItem(placement: .topBarLeading) { libraryMenu }
-            }
+            libraryContent
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) { libraryTabs }
             .overlay(alignment: .bottom) {
                 if importing {
                     ProgressView("Importing to your library")
@@ -118,7 +120,7 @@ struct LibraryView: View {
             }
             .task { await reload() }
             .onOpenURL { url in
-                if url.isFileURL, ["epub", "foliobook"].contains(url.pathExtension.lowercased()) {
+                if url.isFileURL, BookFile(rawValue: url.pathExtension.lowercased()) != nil {
                     importFiles([url], kind: .book)
                 }
             }
@@ -129,11 +131,11 @@ struct LibraryView: View {
                 case .failure(let error): self.error = error.localizedDescription
                 }
             }
-            .fullScreenCover(item: $selected, onDismiss: {
-                selectedMark = nil
-                Task { await reload() }
-            }) { book in
-                BookScreen(book: book, preferListening: selectedMark?.track != nil || section == .audio, annotation: selectedMark)
+            .fullScreenCover(item: $selected, onDismiss: { Task { await reload() } }) { destination in
+                BookScreen(book: destination.book, preferListening: destination.listening, annotation: destination.mark)
+            }
+            .sheet(item: $details, onDismiss: presentPendingBook) { book in
+                bookDetails(book)
             }
             .sheet(isPresented: $showingSettings) {
                 LibrarySettings(library: library, books: books) { await reload() }
@@ -141,7 +143,7 @@ struct LibraryView: View {
             .sheet(isPresented: $showingDownloads) {
                 BookDownloadsPanel(library: library, books: books) { await reload() }
             }
-            .sheet(isPresented: $showingSaved) {
+            .sheet(isPresented: $showingSaved, onDismiss: presentPendingBook) {
                 FolioPanel(title: "Saved highlights and quotes") {
                     List {
                         ForEach(books) { book in
@@ -150,9 +152,8 @@ struct LibraryView: View {
                                 Section(book.manifest.title) {
                                     ForEach(marks) { mark in
                                         Button(mark.title) {
-                                            selectedMark = mark
+                                            pendingOpen = BookDestination(book: book, listening: mark.track != nil, mark: mark)
                                             showingSaved = false
-                                            selected = book
                                         }
                                         .lineLimit(4)
                                     }
@@ -225,118 +226,417 @@ struct LibraryView: View {
         }
     }
 
-    private var sectionPicker: some View {
-        Picker("Library", selection: $section) {
-            ForEach(LibrarySection.allCases, id: \.self) { section in
-                Text(section.rawValue).tag(section)
+    private var libraryContent: some View {
+        VStack(spacing: 0) {
+            libraryHeader
+            if section == .books || section == .audio { statusTabs }
+            if section == .more { morePage }
+            else { entries }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(FolioColors.surface.ignoresSafeArea())
+        .foregroundStyle(FolioColors.ink)
+        .overlay(alignment: .bottomTrailing) {
+            if !selecting && (section == .books || section == .audio) {
+                importMenu
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 14)
             }
         }
-        .pickerStyle(.segmented)
-        .padding()
+    }
+
+    private var libraryHeader: some View {
+        HStack(spacing: 0) {
+            if selecting {
+                headerButton("Close selection", symbol: "xmark") { selecting = false; selection.removeAll() }
+                Spacer()
+                selectionMenu
+            } else if searching {
+                headerButton("Close search", symbol: "arrow.backward") { closeSearch() }
+                TextField("Search title or author", text: $search)
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                if !search.isEmpty {
+                    headerButton("Clear search", symbol: "xmark") { search = "" }
+                }
+            } else {
+                if section == .history {
+                    headerButton("Back to More", symbol: "arrow.backward") { switchSection(.more) }
+                }
+                if section == .books || section == .audio {
+                    shelfMenu
+                    if section == .books {
+                        Text(visibleBooks.count.formatted())
+                            .font(.subheadline.monospacedDigit())
+                            .padding(.horizontal, 10).padding(.vertical, 3)
+                            .background(FolioColors.raised, in: Capsule())
+                            .accessibilityLabel("\(visibleBooks.count) books")
+                            .padding(.leading, 7)
+                    }
+                } else { Text(section.rawValue).font(.title2) }
+                Spacer(minLength: 4)
+                if section != .more {
+                    headerButton("Search library", symbol: "magnifyingglass") { searching = true; searchFocused = true }
+                }
+                if section == .books || section == .audio {
+                    libraryMenu
+                    overflowMenu
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 52)
+    }
+
+    private var shelfMenu: some View {
+        Menu {
+            Picker("Shelf", selection: $shelf) {
+                Text("All books").tag(nil as String?)
+                ForEach(shelves, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            Button("Manage shelves", systemImage: "folder") { showingSettings = true }
+        } label: {
+            HStack(spacing: 5) {
+                Text(shelf ?? section.rawValue).font(.title2).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(FolioColors.ink)
+            .frame(minHeight: 44)
+        }
+        .accessibilityLabel("Shelf")
+        .accessibilityValue(shelf ?? section.rawValue)
+    }
+
+    private var statusTabs: some View {
+        HStack(spacing: 0) {
+            statusButton("All", value: nil)
+            ForEach(ReadingStatus.allCases, id: \.self) { value in
+                statusButton(value.title, value: value)
+            }
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(FolioColors.border).frame(height: 1).allowsHitTesting(false) }
+        .disabled(selecting)
+    }
+
+    private func statusButton(_ title: String, value: ReadingStatus?) -> some View {
+        Button { status = value } label: {
+            Text(title)
+                .font(.subheadline.weight(status == value ? .semibold : .regular))
+                .foregroundStyle(status == value ? FolioColors.accent : FolioColors.muted)
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, minHeight: 45)
+                .overlay(alignment: .bottom) {
+                    Capsule().fill(status == value ? FolioColors.accent : .clear)
+                        .frame(height: 3).padding(.horizontal, 9)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(status == value ? .isSelected : [])
+    }
+
+    private var libraryTabs: some View {
+        HStack(spacing: 0) {
+            libraryTab(.books)
+            libraryTab(.audio)
+            libraryTab(.more)
+        }
+        .padding(.top, 5)
+        .padding(.bottom, 3)
+        .background(FolioColors.raised.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(FolioColors.border).frame(height: 1).allowsHitTesting(false) }
+    }
+
+    private func libraryTab(_ destination: LibrarySection) -> some View {
+        let active = section == destination || (destination == .more && section == .history)
+        return Button { switchSection(destination) } label: {
+            VStack(spacing: 3) {
+                Image(systemName: destination.symbol)
+                    .font(.system(size: 19, weight: .medium))
+                    .frame(width: 60, height: 28)
+                    .background(active ? FolioColors.selected : .clear, in: Capsule())
+                Text(destination.rawValue).font(.caption.weight(active ? .semibold : .regular))
+            }
+            .foregroundStyle(active ? FolioColors.ink : FolioColors.muted)
+            .frame(maxWidth: .infinity, minHeight: 47)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func switchSection(_ destination: LibrarySection) {
+        guard section != destination else { return }
+        section = destination
+        selecting = false
+        selection.removeAll()
+        closeSearch()
+    }
+
+    private func closeSearch() {
+        searchFocused = false
+        searching = false
+        search = ""
+    }
+
+    private func headerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 19))
+                .foregroundStyle(FolioColors.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var morePage: some View {
+        List {
+            Button("History", systemImage: "clock") { switchSection(.history) }
+            Button("Saved highlights and quotes", systemImage: "quote.opening") { showingSaved = true }
+            Button("Private downloads", systemImage: "arrow.down.circle") { showingDownloads = true }
+            Button("Settings and storage", systemImage: "gearshape") { showingSettings = true }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .tint(FolioColors.ink)
     }
 
     @ViewBuilder private var entries: some View {
         if visibleBooks.isEmpty {
-            ContentUnavailableView {
-                Label(books.isEmpty ? "Your library is empty" : "No matching items", systemImage: "books.vertical")
-            } description: {
-                if books.isEmpty { Text("Import books and audiobooks from Files.") }
-            } actions: {
-                if books.isEmpty {
-                    Button("Import from Files") { choose(.book) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(importing)
-                }
-            }
+            emptyLibrary
         } else if layout == .list || section == .history {
             List(visibleBooks) { book in
                 entry(book, compact: true)
                     .contextMenu { bookMenu(book) }
+                    .listRowBackground(FolioColors.surface)
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .safeAreaPadding(.bottom, section == .history ? 0 : 70)
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: layout == .compact ? 100 : 150), spacing: 16)],
-                          alignment: .leading, spacing: 20) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: layout == .compact ? 76 : 105), spacing: 9)],
+                          alignment: .leading, spacing: 14) {
                     ForEach(visibleBooks) { book in
                         entry(book, compact: false)
                             .contextMenu { bookMenu(book) }
                     }
                 }
-                .padding()
+                .padding(12)
+                .padding(.bottom, 68)
+            }
+        }
+    }
+
+    private var emptyLibrary: some View {
+        let empty = section == .books ? !books.contains(where: \.hasEPUB) : !books.contains(where: \.hasAudio)
+        return ContentUnavailableView {
+            Label(section == .history ? "No reading history" : empty ? "Your library is empty" : "No matching books",
+                  systemImage: section.symbol)
+        } description: {
+            Text(section == .history ? "Books you open will appear here." :
+                    empty ? "Add books from Files to begin." : "Try changing the shelf, search, or status filter.")
+        } actions: {
+            if empty && section != .history {
+                Button("Import from Files") { choose(section == .audio ? .audiobook : .book) }
+                    .buttonStyle(.bordered)
+                    .disabled(importing)
             }
         }
     }
 
     private func entry(_ book: LibraryBook, compact: Bool) -> some View {
-        Button {
-            if selecting {
-                if selection.contains(book.id) { selection.remove(book.id) }
-                else { selection.insert(book.id) }
-            } else {
-                selectedMark = nil
-                selected = book
-            }
-        } label: {
-            if compact {
-                HStack(spacing: 14) {
-                    LibraryCover(book: book).frame(width: 45, height: 65)
-                    entryTitle(book, inGrid: false)
-                    Spacer()
-                    Image(systemName: selecting ? (selection.contains(book.id) ? "checkmark.circle.fill" : "circle") : "chevron.right")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    LibraryCover(book: book).aspectRatio(2.0 / 3.0, contentMode: .fit)
-                        .overlay(alignment: .topTrailing) {
-                            if selecting {
-                                Image(systemName: selection.contains(book.id) ? "checkmark.circle.fill" : "circle")
-                                    .padding(6).background(.regularMaterial, in: Circle()).padding(4)
-                            }
-                        }
-                    entryTitle(book, inGrid: true)
-                }
-            }
+        Group {
+            if compact { libraryRow(book) }
+            else { coverTile(book) }
         }
-        .foregroundStyle(.primary)
-        .buttonStyle(.plain)
         .disabled(importing)
-        .accessibilityAddTraits(selection.contains(book.id) ? .isSelected : [])
     }
 
-    private func entryTitle(_ book: LibraryBook, inGrid: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(book.manifest.title).font(.headline).lineLimit(inGrid ? 2 : 3)
-            if let author = book.manifest.author, !author.isEmpty {
-                Text(author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+    private func libraryRow(_ book: LibraryBook) -> some View {
+        HStack(spacing: 12) {
+            Button { selectEntry(book) } label: {
+                HStack(spacing: 13) {
+                    LibraryCover(book: book, fillsFrame: true).frame(width: 54, height: 78)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(book.manifest.title).font(.headline).lineLimit(2)
+                        if let author = book.manifest.author, !author.isEmpty {
+                            Text(author).font(.caption).foregroundStyle(FolioColors.muted).lineLimit(1)
+                        }
+                        if section == .history, let lastOpened = records[book.id]?.lastOpened {
+                            Text(lastOpened, style: .date).font(.caption).foregroundStyle(FolioColors.muted)
+                        } else if let label = progressLabel(for: book) {
+                            Text(label).font(.caption).foregroundStyle(FolioColors.accent)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if book.hasAudio && book.hasEPUB {
+                        Image(systemName: "headphones").foregroundStyle(FolioColors.accent)
+                            .accessibilityLabel("FolioBook with audio")
+                    }
+                }
+                .contentShape(Rectangle())
             }
-            if book.manifest.preview == true || book.manifest.incomplete == true {
-                Text(book.manifest.preview == true ? "Preview recording" : "Partial recording")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let record = records[book.id], record.progress > 0, book.hasEPUB {
-                ProgressView(value: record.progress).accessibilityLabel("Reading progress")
-            }
-            if section == .history, let lastOpened = records[book.id]?.lastOpened {
-                Text(lastOpened, style: .date).font(.caption).foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selection.contains(book.id) ? .isSelected : [])
+            if selecting {
+                Image(systemName: selection.contains(book.id) ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(FolioColors.accent)
+            } else {
+                quickOpen(book)
             }
         }
+        .padding(.vertical, 3)
+    }
+
+    private func coverTile(_ book: LibraryBook) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { selectEntry(book) } label: {
+                LibraryCover(book: book, fillsFrame: true)
+                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                    .overlay(alignment: .bottom) {
+                        if let progress = records[book.id]?.progress, progress > 0, section == .books {
+                            ProgressView(value: progress).progressViewStyle(.linear)
+                                .accessibilityLabel("Reading progress")
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if book.hasEPUB && book.hasAudio {
+                            Image(systemName: "headphones")
+                                .font(.caption.weight(.semibold)).padding(5)
+                                .background(FolioColors.selected, in: RoundedRectangle(cornerRadius: 5))
+                                .padding(4)
+                                .accessibilityLabel("FolioBook with audio")
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(book.manifest.title)
+            .accessibilityAddTraits(selection.contains(book.id) ? .isSelected : [])
+            .overlay(alignment: .topTrailing) {
+                if selecting {
+                    Image(systemName: selection.contains(book.id) ? "checkmark.circle.fill" : "circle")
+                        .padding(8).background(FolioColors.accentFill, in: Circle()).padding(5)
+                        .allowsHitTesting(false)
+                } else {
+                    quickOpen(book).padding(5)
+                }
+            }
+            if layout == .comfortable {
+                Text(book.manifest.title)
+                    .font(.caption.weight(.medium)).lineLimit(2, reservesSpace: true)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func quickOpen(_ book: LibraryBook) -> some View {
+        let listening = section == .audio || !book.hasEPUB
+        return Button {
+            selected = BookDestination(book: book, listening: listening)
+        } label: {
+            Image(systemName: listening ? "play.fill" : "book")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(FolioColors.accentInk)
+                .frame(width: 44, height: 44)
+                .background(FolioColors.accentFill, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(listening ? "Listen to" : "Read") \(book.manifest.title)")
+    }
+
+    private func selectEntry(_ book: LibraryBook) {
+        if selecting {
+            if !selection.insert(book.id).inserted { selection.remove(book.id) }
+        } else if section == .audio || !book.hasEPUB {
+            selected = BookDestination(book: book, listening: true)
+        } else {
+            details = book
+        }
+    }
+
+    private func progressLabel(for book: LibraryBook) -> String? {
+        if book.manifest.incomplete == true || book.manifest.preview == true { return "Partial recording" }
+        guard let record = records[book.id] else { return nil }
+        if record.status == .finished { return "Finished" }
+        if record.progress > 0 { return record.progress.formatted(.percent.precision(.fractionLength(0))) }
+        return record.status == .reading ? "Reading" : nil
+    }
+
+    private func bookDetails(_ book: LibraryBook) -> some View {
+        FolioPanel(title: book.manifest.title) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(alignment: .top, spacing: 18) {
+                        LibraryCover(book: book).frame(width: 105, height: 146)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(book.manifest.title).font(.title2.weight(.semibold))
+                            if let author = book.manifest.author, !author.isEmpty { Text(author).foregroundStyle(FolioColors.muted) }
+                            if let label = progressLabel(for: book) { Text(label).font(.subheadline).foregroundStyle(FolioColors.accent) }
+                        }
+                    }
+                    Button("Read", systemImage: "book") { openFromDetails(book, listening: false) }
+                        .buttonStyle(.borderedProminent)
+                    if book.hasAudio {
+                        Button("Listen", systemImage: "headphones") { openFromDetails(book, listening: true) }
+                            .buttonStyle(.bordered)
+                    }
+                    Menu("Book options", systemImage: "ellipsis.circle") { bookMenu(book) }
+                }
+                .padding(18)
+                .frame(maxWidth: 620, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .background(FolioColors.surface.ignoresSafeArea())
+        }
+    }
+
+    private func openFromDetails(_ book: LibraryBook, listening: Bool) {
+        pendingOpen = BookDestination(book: book, listening: listening)
+        details = nil
+    }
+
+    private func presentPendingBook() {
+        guard let pendingOpen else { return }
+        self.pendingOpen = nil
+        selected = pendingOpen
     }
 
     private var importMenu: some View {
-        Menu {
-            Button("EPUB or FolioBook", systemImage: "book") { choose(.book) }
-            Button("Audiobook files", systemImage: "waveform") { choose(.audiobook) }
-            Button("Audiobook folder", systemImage: "folder") { choose(.folder) }
-            Button("Private downloads", systemImage: "arrow.down.circle") { showingDownloads = true }
-            if let sample = Bundle.main.url(forResource: "sample", withExtension: "epub") {
-                Button("Open Folio sample", systemImage: "text.book.closed") { importFiles([sample], kind: .book) }
-            }
-        } label: {
-            Label("Add to library", systemImage: "plus")
+        Menu { importActions } label: {
+            Image(systemName: "plus")
+                .font(.title2.weight(.medium))
+                .foregroundStyle(FolioColors.accentInk)
+                .frame(width: 56, height: 56)
+                .background(FolioColors.accentFill, in: RoundedRectangle(cornerRadius: 17))
+                .shadow(color: .black.opacity(0.14), radius: 5, y: 3)
         }
         .disabled(importing)
+        .accessibilityLabel("Add to library")
+    }
+
+    @ViewBuilder private var importActions: some View {
+        Button("EPUB or FolioBook", systemImage: "book") { choose(.book) }
+        Button("Audiobook files", systemImage: "waveform") { choose(.audiobook) }
+        Button("Audiobook folder", systemImage: "folder") { choose(.folder) }
+        Button("Private downloads", systemImage: "arrow.down.circle") { showingDownloads = true }
+        if let sample = Bundle.main.url(forResource: "sample", withExtension: "epub") {
+            Button("Open Folio sample", systemImage: "text.book.closed") { importFiles([sample], kind: .book) }
+        }
+    }
+
+    private var overflowMenu: some View {
+        Menu {
+            importActions
+            Button("Manage shelves", systemImage: "folder") { showingSettings = true }
+            Button("Settings and storage", systemImage: "gearshape") { showingSettings = true }
+        } label: {
+            headerIcon("ellipsis")
+        }
+        .accessibilityLabel("Library menu")
     }
 
     private var libraryMenu: some View {
@@ -361,11 +661,18 @@ struct LibraryView: View {
                 selecting.toggle()
                 selection.removeAll()
             }
-            Button("Saved highlights and quotes", systemImage: "quote.opening") { showingSaved = true }
-            Button("Settings and storage", systemImage: "gearshape") { showingSettings = true }
+            Button("Clear filters") { status = nil; shelf = nil; onlyAnnotated = false }
         } label: {
-            Label("Library options", systemImage: "ellipsis.circle")
+            headerIcon("line.3.horizontal.decrease")
         }
+        .accessibilityLabel("Library options")
+    }
+
+    private func headerIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 19))
+            .foregroundStyle(FolioColors.ink)
+            .frame(width: 44, height: 44)
     }
 
     private var selectionMenu: some View {
@@ -453,10 +760,12 @@ struct LibraryView: View {
             case .book:
                 for url in urls {
                     do {
-                        let book = if url.pathExtension.lowercased() == "epub" {
-                            try await library.importEPUB(from: url)
-                        } else {
-                            try await library.importBook(from: url)
+                        guard let type = BookFile(rawValue: url.pathExtension.lowercased()) else {
+                            throw FolioImportError.invalid("Choose an EPUB or FolioBook. If the file came from a browser, check its filename in Files.")
+                        }
+                        let book = switch type {
+                        case .epub: try await library.importEPUB(from: url)
+                        case .foliobook, .zip: try await library.importBook(from: url)
                         }
                         successful.append(book)
                     } catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
@@ -474,8 +783,9 @@ struct LibraryView: View {
             await reload()
             if !failures.isEmpty { error = failures.joined(separator: "\n") }
             if successful.count == 1, failures.isEmpty, let book = successful.first {
-                section = book.hasEPUB ? .books : .audio
-                selected = book
+                switchSection(book.hasEPUB ? .books : .audio)
+                if book.hasEPUB { details = book }
+                else { selected = BookDestination(book: book, listening: true) }
             }
         }
     }
@@ -492,19 +802,24 @@ struct LibraryView: View {
 
 struct LibraryCover: View {
     let book: LibraryBook
+    var fillsFrame = false
     @State private var loaded: UIImage?
 
     var body: some View {
-        Color.accentColor.opacity(0.10)
+        FolioColors.accentFill
             .overlay {
                 if let loaded {
-                    Image(uiImage: loaded).resizable().scaledToFit()
+                    GeometryReader { proxy in
+                        Image(uiImage: loaded).resizable()
+                            .aspectRatio(contentMode: fillsFrame ? .fill : .fit)
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                    }
                 } else {
                     Image(systemName: book.hasEPUB ? "book.closed.fill" : "headphones")
-                        .font(.title2).foregroundStyle(.tint)
+                        .font(.title2).foregroundStyle(FolioColors.accentInk)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
             .task(id: book.id) { loaded = UIImage(contentsOfFile: book.cover.path) }
             .accessibilityHidden(true)
     }

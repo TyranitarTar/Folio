@@ -57,13 +57,17 @@ actor FolioLibrary {
     }
 
     func importEPUB(from source: URL) async throws -> LibraryBook {
-        let secured = source.startAccessingSecurityScopedResource()
-        defer { if secured { source.stopAccessingSecurityScopedResource() } }
         let libraryRoot = try root
         let stage = try makeStage(in: libraryRoot)
         defer { try? fileManager.removeItem(at: stage) }
         let epub = stage.appendingPathComponent("book.epub")
-        _ = try copyMedia(from: source, to: epub, limit: epubLimit)
+        let secured = source.startAccessingSecurityScopedResource()
+        if secured {
+            defer { source.stopAccessingSecurityScopedResource() }
+            try copyProviderFile(from: source, to: epub, limit: epubLimit)
+        } else {
+            _ = try copyMedia(from: source, to: epub, limit: epubLimit)
+        }
         try await validateEPUB(at: epub)
         let digest = try await checksum(of: epub)
         let id = "epub-\(digest)"
@@ -239,19 +243,40 @@ actor FolioLibrary {
         return total
     }
 
+    private func copyProviderFile(from source: URL, to destination: URL, limit: UInt64) throws {
+        var coordinationError: NSError?
+        var copy: Result<UInt64, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &coordinationError) { url in
+            copy = Result { try self.copyMedia(from: url, to: destination, limit: limit) }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let copy else { throw FolioImportError.invalid("Files could not provide this book. Download it to your iPhone and try again.") }
+        _ = try copy.get()
+    }
+
     func importBook(from source: URL) async throws -> LibraryBook {
-        let secured = source.startAccessingSecurityScopedResource()
-        defer { if secured { source.stopAccessingSecurityScopedResource() } }
-        let values = try source.resourceValues(forKeys: [.fileSizeKey])
+        let libraryRoot = try root
+        var incoming: URL?
+        defer { if let incoming { try? fileManager.removeItem(at: incoming) } }
+        let sourceURL: URL
+        if source.startAccessingSecurityScopedResource() {
+            defer { source.stopAccessingSecurityScopedResource() }
+            let folder = try makeStage(in: libraryRoot)
+            incoming = folder
+            sourceURL = folder.appendingPathComponent("source.foliobook")
+            try copyProviderFile(from: source, to: sourceURL, limit: bookLimit)
+        } else {
+            sourceURL = source
+        }
+        let values = try sourceURL.resourceValues(forKeys: [.fileSizeKey])
         guard let size = values.fileSize, size > 0, UInt64(size) <= bookLimit else {
             throw FolioImportError.invalid("Choose a FolioBook smaller than 4 GB.")
         }
 
-        let libraryRoot = try root
         let stage = try makeStage(in: libraryRoot)
         defer { try? fileManager.removeItem(at: stage) }
 
-        let archive = try await Archive(url: source, accessMode: .read)
+        let archive = try await Archive(url: sourceURL, accessMode: .read)
         let entries = try await archive.entries()
         guard entries.count <= 1_024,
               let manifestEntry = entries.first, manifestEntry.path == "manifest.json", manifestEntry.type == .file else {
@@ -265,7 +290,7 @@ actor FolioLibrary {
         if let edition = manifest.editionId {
             id = try books().first { $0.manifest.editionId == edition }?.id ?? edition
         } else {
-            id = try await checksum(of: source)
+            id = try await checksum(of: sourceURL)
         }
         let destination = libraryRoot.appendingPathComponent(id, isDirectory: true)
         let book = LibraryBook(id: id, directory: destination, manifest: manifest)
@@ -378,7 +403,7 @@ actor FolioLibrary {
             throw FolioImportError.invalid("A FolioBook file is empty, oversized, or could not be copied.")
         }
         let output = try BoundedOutput(url: destination, limit: entry.uncompressedSize)
-        let crc = try await archive.extract(entry) { chunk in
+        let crc = try await archive.extract(entry, bufferSize: 1024 * 1024) { chunk in
             try await output.write(chunk)
         }
         let written = try await output.finish()

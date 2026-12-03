@@ -27,6 +27,10 @@ final class BookPlayback: ObservableObject {
 
     var chapter: FolioBook.Chapter { book.manifest.chapters[track] }
     var marker: FolioBook.ChapterMarker? { markers.last { $0.start <= position } }
+    var chapterBounds: ClosedRange<Double> {
+        let start = marker?.start ?? 0
+        return start...(markers.first { $0.start > start }?.start ?? chapter.duration)
+    }
     var chapterNumber: Int {
         let before = book.manifest.chapters.prefix(track).reduce(0) { $0 + max(1, $1.markers?.count ?? 1) }
         let current = markers.lastIndex { $0.start <= position }.map { $0 + 1 } ?? 1

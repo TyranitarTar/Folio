@@ -100,6 +100,9 @@ struct LibrarySettings: View {
                     LabeledContent("Version", value: FolioUpdate.currentVersion)
                     NavigationLink("Version history") {
                         List {
+                            Section("0.2.1 · Library and player") {
+                                Text("The Android Folio library layout, reader shortcuts, and audiobook controls now guide the Apple interface. Folio also supports picking books that Files providers label as generic data.")
+                            }
                             Section("0.2.0 · Apple preview") {
                                 Text("Local EPUB and audiobook library, reading controls, marks and notebook, Apple speech and guided reading, sleep timers, listening history, and backups.")
                             }
@@ -255,7 +258,7 @@ private struct FolioUpdate: Decodable {
     let draft: Bool
 
     static var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.1"
     }
 
     var version: String { String(tag_name.dropFirst("ios-v".count)) }

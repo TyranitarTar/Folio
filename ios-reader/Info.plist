@@ -36,6 +36,8 @@
             </array>
         </dict>
     </array>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UIBackgroundModes</key>
@@ -67,6 +69,7 @@
             <key>UTTypeConformsTo</key>
             <array>
                 <string>public.archive</string>
+                <string>public.content</string>
             </array>
             <key>UTTypeTagSpecification</key>
             <dict>
