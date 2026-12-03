@@ -100,6 +100,9 @@ struct LibrarySettings: View {
                     LabeledContent("Version", value: FolioUpdate.currentVersion)
                     NavigationLink("Version history") {
                         List {
+                            Section("0.2.2 · Audiobook passage layout") {
+                                Text("The current passage fills the audiobook player on small iPhones. Tap the chapter header for seeking, speed, sleep, AirPlay, bookmarks, and notes.")
+                            }
                             Section("0.2.1 · Library and player") {
                                 Text("Android-style library navigation, reader shortcuts, and audiobook controls. FolioBook downloads work from the library without signing in, and the Files picker supports books labelled as generic data.")
                             }
@@ -258,7 +261,7 @@ private struct FolioUpdate: Decodable {
     let draft: Bool
 
     static var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.2"
     }
 
     var version: String { String(tag_name.dropFirst("ios-v".count)) }

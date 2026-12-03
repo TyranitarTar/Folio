@@ -19,13 +19,14 @@ struct FolioApp: App {
 @MainActor
 struct BookScreen: View {
     private enum Panel: String, Identifiable {
-        case chapters, contents, search, marks, notebook, style, settings, sleep, history, speech, guide, statistics, dictionary
+        case chapters, playerControls, contents, search, marks, notebook, style, settings, sleep, history, speech, guide, statistics, dictionary
         var id: String { rawValue }
     }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @StateObject private var playback: BookPlayback
     @StateObject private var data: BookData
     @State private var reader: BookReader?
@@ -225,13 +226,125 @@ struct BookScreen: View {
         .background(FolioColors.surface)
     }
 
-    private var listeningPage: some View {
+    @ViewBuilder private var listeningPage: some View {
+        if book.hasEPUB { readAlongPlayer }
+        else { audioOnlyPlayer }
+    }
+
+    private var readAlongPlayer: some View {
+        GeometryReader { geometry in
+            if geometry.size.height >= 480 && !dynamicTypeSize.isAccessibilitySize {
+                readAlongLayout(expandsPassage: true)
+            } else {
+                ScrollView { readAlongLayout(expandsPassage: false) }
+            }
+        }
+        .frame(maxWidth: 580)
+        .frame(maxWidth: .infinity)
+        .foregroundStyle(FolioColors.ink)
+    }
+
+    private func readAlongLayout(expandsPassage: Bool) -> some View {
+        VStack(spacing: 10) {
+            readAlongHeader
+            compactBookProgress
+            currentPassage(expands: expandsPassage)
+            playbackButtons(playHeight: 52, skipHeight: 48)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var readAlongHeader: some View {
+        HStack(spacing: 10) {
+            LibraryCover(book: book, fillsFrame: true).frame(width: 42, height: 56)
+            Button { panel = .playerControls } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let author = book.manifest.author, !author.isEmpty {
+                            Text(author).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        }
+                        Text("Chapter \(playback.chapterNumber)")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(FolioColors.accent)
+                        if book.manifest.preview == true || book.manifest.incomplete == true {
+                            Text(book.manifest.preview == true ? "Preview recording" : "Partial recording")
+                                .font(.caption).foregroundStyle(FolioColors.muted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "slider.horizontal.3").foregroundStyle(FolioColors.accent)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Player controls")
+            .accessibilityValue("Chapter \(playback.chapterNumber)")
+            .accessibilityHint("Opens chapter, playback and listening controls")
+
+            Button { showReading(true) } label: {
+                Image(systemName: "book")
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(FolioColors.accentInk)
+                    .background(FolioColors.accentFill, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Read FolioBook")
+        }
+    }
+
+    private var compactBookProgress: some View {
+        VStack(spacing: 4) {
+            ProgressView(value: playback.bookPosition, total: max(1, playback.bookDuration))
+                .accessibilityLabel(book.manifest.incomplete == true ? "Available audio progress" : "Audiobook progress")
+            HStack {
+                Text("\(FolioTime.label(playback.bookPosition)) / \(FolioTime.label(playback.bookDuration))")
+                Spacer(minLength: 6)
+                Text("\(FolioTime.label((playback.bookDuration - playback.bookPosition) / Double(playback.speed))) left at \(speedLabel(playback.speed))")
+                    .foregroundStyle(FolioColors.muted)
+            }
+            .font(.caption.monospacedDigit())
+        }
+    }
+
+    private func currentPassage(expands: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Current passage")
+                .font(.caption.weight(.semibold)).foregroundStyle(FolioColors.accent)
+                .accessibilityAddTraits(.isHeader)
+            if expands {
+                ViewThatFits(in: .vertical) {
+                    passageText
+                    ScrollView { passageText }
+                        .id(playback.passage?.startMs)
+                        .id(playback.track)
+                }
+            } else {
+                passageText
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: expands ? .infinity : nil, alignment: .topLeading)
+        .background(FolioColors.raised, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var passageText: some View {
+        Text(playback.passage?.text ?? "Timed passages appear during playback.")
+            .font(.system(.body, design: .serif))
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var audioOnlyPlayer: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                listeningHeader
+                audioOnlyHeader
                 bookProgress
-                listeningTransport
-                if book.hasEPUB { currentPassage }
+                VStack(spacing: 4) {
+                    playbackButtons(playHeight: 78, skipHeight: 68)
+                    listeningOptions
+                }
                 chapterScrubber
                 listeningLinks
             }
@@ -242,7 +355,7 @@ struct BookScreen: View {
         }
     }
 
-    private var listeningHeader: some View {
+    private var audioOnlyHeader: some View {
         HStack(spacing: 17) {
             LibraryCover(book: book, fillsFrame: true).frame(width: 104, height: 140)
             VStack(alignment: .leading, spacing: 7) {
@@ -254,10 +367,6 @@ struct BookScreen: View {
                 if book.manifest.preview == true || book.manifest.incomplete == true {
                     Text(book.manifest.preview == true ? "Preview recording" : "Partial recording")
                         .font(.caption).foregroundStyle(FolioColors.muted)
-                }
-                if book.hasEPUB {
-                    Button("Read FolioBook", systemImage: "book") { showReading(true) }
-                        .font(.subheadline)
                 }
             }
             Spacer(minLength: 0)
@@ -279,61 +388,66 @@ struct BookScreen: View {
         }
     }
 
-    private var listeningTransport: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                skipButton(-60)
-                skipButton(-data.record.skipBack)
-                Button(action: togglePlayback) {
-                    Image(systemName: playback.playing ? "pause.fill" : "play.fill")
-                        .font(.title.weight(.semibold))
-                        .foregroundStyle(FolioColors.onAccent)
-                        .frame(maxWidth: .infinity, minHeight: 78)
-                        .background(FolioColors.accent, in: RoundedRectangle(cornerRadius: 28))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(playback.playing ? "Pause" : "Play")
-                skipButton(data.record.skipForward)
-                skipButton(60)
+    private func playbackButtons(playHeight: CGFloat, skipHeight: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            skipButton(-60, height: skipHeight)
+            skipButton(-data.record.skipBack, height: skipHeight)
+            Button(action: togglePlayback) {
+                Image(systemName: playback.playing ? "pause.fill" : "play.fill")
+                    .font(.title.weight(.semibold))
+                    .foregroundStyle(FolioColors.onAccent)
+                    .frame(maxWidth: .infinity, minHeight: playHeight)
+                    .background(FolioColors.accent, in: RoundedRectangle(cornerRadius: 28))
             }
-            HStack(spacing: 18) {
-                speedMenu
-                Button("Stop", systemImage: "stop") { playback.suspendForReadingMode(); playback.clearSleep() }
-                Button("Sleep timer", systemImage: "moon") { panel = .sleep }
-                    .labelStyle(.iconOnly)
-                AirPlayPicker().frame(width: 40, height: 44)
-            }
-            .font(.subheadline)
+            .buttonStyle(.plain)
+            .accessibilityLabel(playback.playing ? "Pause" : "Play")
+            skipButton(data.record.skipForward, height: skipHeight)
+            skipButton(60, height: skipHeight)
         }
     }
 
-    private func skipButton(_ seconds: Double) -> some View {
+    private var listeningOptions: some View {
+        HStack(spacing: 18) {
+            speedMenu
+            Button("Stop", systemImage: "stop") { playback.suspendForReadingMode(); playback.clearSleep() }
+            Button("Sleep timer", systemImage: "moon") { panel = .sleep }
+                .labelStyle(.iconOnly)
+            AirPlayPicker().frame(width: 44, height: 44)
+        }
+        .font(.subheadline)
+    }
+
+    private func skipButton(_ seconds: Double, height: CGFloat) -> some View {
         let label = (seconds < 0 ? "−" : "+") + (abs(seconds) == 60 ? "1m" : "\(Int(abs(seconds)))s")
         return Button { playback.skip(by: seconds) } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 2) {
                 Image(systemName: seconds < 0 ? "gobackward" : "goforward").font(.title3)
-                Text(label).font(.caption.monospacedDigit())
+                Text(label).font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
             }
             .foregroundStyle(FolioColors.accentInk)
-            .frame(maxWidth: .infinity, minHeight: 68)
+            .frame(maxWidth: .infinity, minHeight: height)
             .background(FolioColors.accentFill, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(seconds < 0 ? "Back" : "Forward") \(Int(abs(seconds))) seconds")
     }
 
-    private var currentPassage: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("Current passage").font(.caption.weight(.semibold)).foregroundStyle(FolioColors.accent)
+    private var playerControls: some View {
+        FolioPanel(title: "Player controls") {
             ScrollView {
-                Text(playback.passage?.text ?? "Timed passages appear during playback.")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 16) {
+                    chapterScrubber
+                    Divider()
+                    listeningOptions
+                    listeningLinks
+                }
+                .padding(16)
+                .frame(maxWidth: 580, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .id(playback.passage?.startMs)
+            .background(FolioColors.surface.ignoresSafeArea())
         }
-        .padding(14)
-        .frame(height: 146)
-        .background(FolioColors.raised, in: RoundedRectangle(cornerRadius: 12))
+        .onDisappear { chapterDraft = nil }
     }
 
     private var chapterScrubber: some View {
@@ -416,6 +530,9 @@ struct BookScreen: View {
                 Button("Guided reading", systemImage: "text.line.first.and.arrowtriangle.forward") { panel = .guide }
             }
             if book.hasAudio {
+                if book.hasEPUB && !readingMode {
+                    Button("Player controls", systemImage: "slider.horizontal.3") { panel = .playerControls }
+                }
                 Button("Sleep timer", systemImage: "moon") { panel = .sleep }
                 Button("Listening history", systemImage: "clock") { panel = .history }
                 Button("Playback settings", systemImage: "slider.horizontal.3") { panel = .settings }
@@ -434,6 +551,7 @@ struct BookScreen: View {
     @ViewBuilder private func panelView(_ selection: Panel) -> some View {
         switch selection {
         case .chapters: AudioChaptersPanel(playback: playback, data: data)
+        case .playerControls: playerControls
         case .contents: if let reader { ReaderContentsPanel(reader: reader) }
         case .search: if let reader { ReaderSearchPanel(reader: reader) }
         case .style: ReadingStylePanel(data: data)
