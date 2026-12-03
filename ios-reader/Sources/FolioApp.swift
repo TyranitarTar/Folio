@@ -56,16 +56,50 @@ struct BookScreen: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                mainContent
-                if controlsVisible, readingMode, let reader { readingControls(reader) }
-                if let modes = activity.modes { ReadingModeBar(modes: modes) }
-                if readingMode, book.hasAudio, activity.modes?.isActive != true {
-                    Divider()
-                    transport
+        NavigationStack { bookPresentation }
+    }
+
+    private var bookPresentation: some View {
+        bookUpdates
+            .onChange(of: scenePhase) { _, phase in handleScenePhase(phase) }
+            .onDisappear { closeBook() }
+            .sheet(item: $panel) { panelView($0) }
+            .alert("Add note", isPresented: $enteringNote) {
+                TextField("Note", text: $draftNote)
+                Button("Save") {
+                    if let reader, let noteLocation, !draftNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        reader.addAnnotation(.note, at: noteLocation, note: draftNote)
+                    }
                 }
+                Button("Cancel", role: .cancel) {}
             }
+            .errorAlert($playback.error)
+            .errorAlert($data.error)
+            .errorAlert($activity.error)
+    }
+
+    private var bookUpdates: some View {
+        bookNavigation
+            .task { await openBook() }
+            .onChange(of: playback.passage) { _, _ in updateFollow() }
+            .onChange(of: playback.chapterNumber) { _, _ in chapterDraft = nil }
+            .onChange(of: playback.track) { _, _ in chapterDraft = nil }
+            .onChange(of: data.record.style) { _, style in
+                reader?.apply(style)
+                refreshAwake()
+            }
+            .onChange(of: data.record.page) { _, _ in
+                if !playback.playing { refreshAwake() }
+            }
+            .onChange(of: data.record.passageOffset) { _, _ in playback.updatePassage() }
+            .onChange(of: [data.record.skipBack, data.record.skipForward]) { _, _ in playback.updateRemoteIntervals() }
+            .onChange(of: data.record.annotations.count) { _, _ in reader?.updateAnnotations() }
+            .onChange(of: following) { _, _ in updateFollow() }
+            .onChange(of: activity.modes?.running) { _, _ in refreshAwake() }
+    }
+
+    private var bookNavigation: some View {
+        bookContent
             .background(FolioColors.surface.ignoresSafeArea())
             .navigationTitle(book.manifest.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -86,86 +120,72 @@ struct BookScreen: View {
                     toolsMenu
                 }
             }
-            .task {
-                data.change(immediate: true) {
-                    $0.lastOpened = Date()
-                    if $0.status == .new { $0.status = .reading }
-                }
-                if book.hasAudio {
-                    playback.open()
-                    if let track = initialAnnotation?.track, let position = initialAnnotation?.position {
-                        playback.selectTrack(track, at: position)
-                    }
-                }
-                if book.hasEPUB {
-                    do {
-                        let opened = try await BookReader.open(book, data: data, passage: playback.passage,
-                                                               initialLocator: initialAnnotation?.locator)
-                        reader = opened
-                        let modes = ReadingModes(reader: opened) {
-                            if book.hasAudio { playback.suspendForReadingMode() }
-                        }
-                        activity.modes = modes
-                        opened.onToggleControls = { controlsVisible.toggle() }
-                        opened.onManualTurn = { [weak modes] in
-                            modes?.pauseForNavigation()
-                            if book.hasAudio, following, playback.playing { playback.pause() }
-                            refreshAwake()
-                        }
-                        playback.beforePlay = { [weak modes] in modes?.stop() }
-                        refreshAwake()
-                    } catch { readerError = error.localizedDescription }
-                }
+    }
+
+    private var bookContent: some View {
+        VStack(spacing: 0) {
+            mainContent
+            if controlsVisible, readingMode, let reader { readingControls(reader) }
+            if let modes = activity.modes { ReadingModeBar(modes: modes) }
+            if readingMode, book.hasAudio, activity.modes?.isActive != true {
+                Divider()
+                transport
             }
-            .onChange(of: playback.passage) { _, _ in updateFollow() }
-            .onChange(of: playback.chapterNumber) { _, _ in chapterDraft = nil }
-            .onChange(of: playback.track) { _, _ in chapterDraft = nil }
-            .onChange(of: data.record.style) { _, style in
-                reader?.apply(style)
-                refreshAwake()
-            }
-            .onChange(of: data.record.page) { _, _ in
-                if !playback.playing { refreshAwake() }
-            }
-            .onChange(of: data.record.passageOffset) { _, _ in playback.updatePassage() }
-            .onChange(of: [data.record.skipBack, data.record.skipForward]) { _, _ in playback.updateRemoteIntervals() }
-            .onChange(of: data.record.annotations.count) { _, _ in reader?.updateAnnotations() }
-            .onChange(of: following) { _, _ in updateFollow() }
-            .onChange(of: activity.modes?.running) { _, _ in refreshAwake() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active {
-                    updateFollow()
-                    refreshAwake()
-                } else {
-                    activity.modes?.pauseGuided()
-                    data.flush()
-                    playback.checkpoint()
-                    refreshAwake()
-                }
-            }
-            .onDisappear {
-                awakeTask?.cancel()
-                UIApplication.shared.isIdleTimerDisabled = false
-                reader?.onToggleControls = nil
-                reader?.onManualTurn = nil
-                activity.modes?.stop()
-                playback.close()
-                data.flush()
-            }
-            .sheet(item: $panel) { panelView($0) }
-            .alert("Add note", isPresented: $enteringNote) {
-                TextField("Note", text: $draftNote)
-                Button("Save") {
-                    if let reader, let noteLocation, !draftNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        reader.addAnnotation(.note, at: noteLocation, note: draftNote)
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-            .errorAlert($playback.error)
-            .errorAlert($data.error)
-            .errorAlert($activity.error)
         }
+    }
+
+    private func openBook() async {
+        data.change(immediate: true) {
+            $0.lastOpened = Date()
+            if $0.status == .new { $0.status = .reading }
+        }
+        if book.hasAudio {
+            playback.open()
+            if let track = initialAnnotation?.track, let position = initialAnnotation?.position {
+                playback.selectTrack(track, at: position)
+            }
+        }
+        if book.hasEPUB {
+            do {
+                let opened = try await BookReader.open(book, data: data, passage: playback.passage,
+                                                       initialLocator: initialAnnotation?.locator)
+                reader = opened
+                let modes = ReadingModes(reader: opened) {
+                    if book.hasAudio { playback.suspendForReadingMode() }
+                }
+                activity.modes = modes
+                opened.onToggleControls = { controlsVisible.toggle() }
+                opened.onManualTurn = { [weak modes] in
+                    modes?.pauseForNavigation()
+                    if book.hasAudio, following, playback.playing { playback.pause() }
+                    refreshAwake()
+                }
+                playback.beforePlay = { [weak modes] in modes?.stop() }
+                refreshAwake()
+            } catch { readerError = error.localizedDescription }
+        }
+    }
+
+    private func handleScenePhase(_ phase: ScenePhase) {
+        if phase == .active {
+            updateFollow()
+            refreshAwake()
+        } else {
+            activity.modes?.pauseGuided()
+            data.flush()
+            playback.checkpoint()
+            refreshAwake()
+        }
+    }
+
+    private func closeBook() {
+        awakeTask?.cancel()
+        UIApplication.shared.isIdleTimerDisabled = false
+        reader?.onToggleControls = nil
+        reader?.onManualTurn = nil
+        activity.modes?.stop()
+        playback.close()
+        data.flush()
     }
 
     @ViewBuilder private var mainContent: some View {

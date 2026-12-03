@@ -108,63 +108,11 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            libraryContent
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .bottom, spacing: 0) { libraryTabs }
-            .overlay(alignment: .bottom) {
-                if importing {
-                    ProgressView("Importing to your library")
-                        .padding()
-                        .background(.regularMaterial, in: Capsule())
-                        .padding()
-                }
-            }
-            .task { await reload() }
-            .onOpenURL { url in
-                if url.isFileURL, BookFile(rawValue: url.pathExtension.lowercased()) != nil {
-                    importFiles([url], kind: .book)
-                }
-            }
-            .fileImporter(isPresented: $pickingFile, allowedContentTypes: importKind.types,
-                          allowsMultipleSelection: importKind != .folder) { result in
-                switch result {
-                case .success(let urls): importFiles(urls, kind: importKind)
-                case .failure(let error): self.error = error.localizedDescription
-                }
-            }
-            .fullScreenCover(item: $selected, onDismiss: { Task { await reload() } }) { destination in
-                BookScreen(book: destination.book, preferListening: destination.listening, annotation: destination.mark)
-            }
-            .sheet(item: $details, onDismiss: presentPendingBook) { book in
-                bookDetails(book)
-            }
-            .sheet(isPresented: $showingSettings) {
-                LibrarySettings(library: library, books: books) { await reload() }
-            }
-            .sheet(isPresented: $showingVoicePacks) {
-                FolioPanel(title: "Voice packs") { VoicePacksPanel() }
-            }
-            .sheet(isPresented: $showingSaved, onDismiss: presentPendingBook) {
-                FolioPanel(title: "Saved highlights and quotes") {
-                    List {
-                        ForEach(books) { book in
-                            let marks = (records[book.id]?.annotations ?? []).filter { $0.kind != .bookmark }
-                            if !marks.isEmpty {
-                                Section(book.manifest.title) {
-                                    ForEach(marks) { mark in
-                                        Button(mark.title) {
-                                            pendingOpen = BookDestination(book: book, listening: mark.track != nil, mark: mark)
-                                            showingSaved = false
-                                        }
-                                        .lineLimit(4)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        NavigationStack { libraryAlerts }
+    }
+
+    private var libraryAlerts: some View {
+        libraryPresentation
             .alert("New shelf", isPresented: $addingShelf) {
                 TextField("Shelf name", text: $newShelf)
                 Button("Create") {
@@ -225,7 +173,69 @@ struct LibraryView: View {
                 Button("Cancel", role: .cancel) {}
             }
             .errorAlert($error)
-        }
+    }
+
+    private var libraryPresentation: some View {
+        libraryImport
+            .fullScreenCover(item: $selected, onDismiss: { Task { await reload() } }) { destination in
+                BookScreen(book: destination.book, preferListening: destination.listening, annotation: destination.mark)
+            }
+            .sheet(item: $details, onDismiss: presentPendingBook) { book in
+                bookDetails(book)
+            }
+            .sheet(isPresented: $showingSettings) {
+                LibrarySettings(library: library, books: books) { await reload() }
+            }
+            .sheet(isPresented: $showingVoicePacks) {
+                FolioPanel(title: "Voice packs") { VoicePacksPanel() }
+            }
+            .sheet(isPresented: $showingSaved, onDismiss: presentPendingBook) {
+                FolioPanel(title: "Saved highlights and quotes") {
+                    List {
+                        ForEach(books) { book in
+                            let marks = (records[book.id]?.annotations ?? []).filter { $0.kind != .bookmark }
+                            if !marks.isEmpty {
+                                Section(book.manifest.title) {
+                                    ForEach(marks) { mark in
+                                        Button(mark.title) {
+                                            pendingOpen = BookDestination(book: book, listening: mark.track != nil, mark: mark)
+                                            showingSaved = false
+                                        }
+                                        .lineLimit(4)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    private var libraryImport: some View {
+        libraryContent
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) { libraryTabs }
+            .overlay(alignment: .bottom) {
+                if importing {
+                    ProgressView("Importing to your library")
+                        .padding()
+                        .background(.regularMaterial, in: Capsule())
+                        .padding()
+                }
+            }
+            .task { await reload() }
+            .onOpenURL { url in
+                if url.isFileURL, BookFile(rawValue: url.pathExtension.lowercased()) != nil {
+                    importFiles([url], kind: .book)
+                }
+            }
+            .fileImporter(isPresented: $pickingFile, allowedContentTypes: importKind.types,
+                          allowsMultipleSelection: importKind != .folder) { result in
+                switch result {
+                case .success(let urls): importFiles(urls, kind: importKind)
+                case .failure(let error): self.error = error.localizedDescription
+                }
+            }
     }
 
     private var libraryContent: some View {
