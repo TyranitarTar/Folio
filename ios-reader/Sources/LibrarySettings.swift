@@ -100,6 +100,9 @@ struct LibrarySettings: View {
                     LabeledContent("Version", value: FolioUpdate.currentVersion)
                     NavigationLink("Version history") {
                         List {
+                            Section("0.2.3 · Audiobook passage appearance") {
+                                Text("Tap Aa in the audiobook player to change the passage text size, typeface, or line spacing. Your choices apply to audiobook passages across your library.")
+                            }
                             Section("0.2.2 · Audiobook passage layout") {
                                 Text("The current passage fills the audiobook player on small iPhones. Tap the chapter header for seeking, speed, sleep, AirPlay, bookmarks, and notes.")
                             }
@@ -261,7 +264,7 @@ private struct FolioUpdate: Decodable {
     let draft: Bool
 
     static var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.2"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.3"
     }
 
     var version: String { String(tag_name.dropFirst("ios-v".count)) }

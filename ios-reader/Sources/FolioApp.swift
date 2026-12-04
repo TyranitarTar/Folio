@@ -19,7 +19,7 @@ struct FolioApp: App {
 @MainActor
 struct BookScreen: View {
     private enum Panel: String, Identifiable {
-        case chapters, playerControls, contents, search, marks, notebook, style, settings, sleep, history, speech, guide, statistics, dictionary
+        case chapters, playerControls, passageAppearance, contents, search, marks, notebook, style, settings, sleep, history, speech, guide, statistics, dictionary
         var id: String { rawValue }
     }
 
@@ -27,6 +27,9 @@ struct BookScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage("audioPassageFontSize") private var passageFontSize = AudioPassageText.defaultSize
+    @AppStorage("audioPassageTypeface") private var passageTypeface: AudioPassageTypeface = .serif
+    @AppStorage("audioPassageLineSpacing") private var passageLineSpacing = AudioPassageText.defaultLineSpacing
     @StateObject private var playback: BookPlayback
     @StateObject private var data: BookData
     @State private var reader: BookReader?
@@ -117,6 +120,9 @@ struct BookScreen: View {
                             .labelStyle(.iconOnly)
                         Button("Aa") { panel = .style }
                             .accessibilityLabel("Reading appearance")
+                    } else if !readingMode && book.hasEPUB {
+                        Button("Aa") { panel = .passageAppearance }
+                            .accessibilityLabel("Passage appearance")
                     }
                     toolsMenu
                 }
@@ -329,11 +335,12 @@ struct BookScreen: View {
     }
 
     private var passageText: some View {
-        Text(playback.passage?.text ?? "Timed passages appear during playback.")
-            .font(.system(.body, design: .serif))
-            .lineSpacing(4)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        AudioPassageText(text: playback.passage?.text ?? "Timed passages appear during playback.",
+                         size: passageFontSize, typeface: passageTypeface, lineSpacing: passageLineSpacing)
+    }
+
+    private var passageAppearanceForm: some View {
+        AudioPassageAppearanceForm(size: $passageFontSize, typeface: $passageTypeface, lineSpacing: $passageLineSpacing)
     }
 
     private var audioOnlyPlayer: some View {
@@ -440,6 +447,14 @@ struct BookScreen: View {
                     Divider()
                     listeningOptions
                     listeningLinks
+                    NavigationLink {
+                        passageAppearanceForm
+                            .navigationTitle("Passage appearance")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Label("Passage appearance", systemImage: "textformat.size")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: 580, alignment: .leading)
@@ -552,6 +567,7 @@ struct BookScreen: View {
         switch selection {
         case .chapters: AudioChaptersPanel(playback: playback, data: data)
         case .playerControls: playerControls
+        case .passageAppearance: FolioPanel(title: "Passage appearance") { passageAppearanceForm }
         case .contents: if let reader { ReaderContentsPanel(reader: reader) }
         case .search: if let reader { ReaderSearchPanel(reader: reader) }
         case .style: ReadingStylePanel(data: data)
