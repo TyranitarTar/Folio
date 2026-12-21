@@ -109,6 +109,7 @@ fun FolioHome(model: LibraryViewModel, open: (Book) -> Unit, speech: (Book) -> U
         var speechSettings by rememberSaveable { mutableStateOf(false) }
         var audioSettings by rememberSaveable { mutableStateOf(false) }
         var voicePacks by rememberSaveable { mutableStateOf(false) }
+        var bookDownloads by rememberSaveable { mutableStateOf(false) }
         var storage by rememberSaveable { mutableStateOf(false) }
         var renameShelf by remember { mutableStateOf<String?>(null) }
         var licenses by remember { mutableStateOf(false) }
@@ -200,6 +201,9 @@ fun FolioHome(model: LibraryViewModel, open: (Book) -> Unit, speech: (Book) -> U
                                     DropdownMenuItem(text = { Text("Import EPUB") }, onClick = { menu = false; importBooks() })
                                     DropdownMenuItem(text = { Text("Manage shelves") }, onClick = { menu = false; shelfDialog = true })
                                 }
+                                if (tab in listOf("Books", "Audiobooks")) {
+                                    DropdownMenuItem(text = { Text("FolioBook downloads") }, onClick = { menu = false; bookDownloads = true })
+                                }
                                 DropdownMenuItem(text = { Text("About Folio") }, onClick = { menu = false; about = true })
                             }
                         }
@@ -249,11 +253,13 @@ fun FolioHome(model: LibraryViewModel, open: (Book) -> Unit, speech: (Book) -> U
                             }
                         }
                     }
-                    tab == "Browse" -> SourceBrowser(open, { importBooks() }, { model.sample(open) })
+                    tab == "Browse" -> SourceBrowser(open, { importBooks() }, { model.sample(open) }, { bookDownloads = true })
                     tab == "Café" -> CafeScreen(foremost = !menu && !readerSettings && !about && !historyNotes && !savedQuotes && !updates && !speechSettings && !audioSettings && !voicePacks && !storage && !licenses && !settings && detail == null)
                     else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        HomeAction("Miso’s room", "Classic Cat Café, preferences and discoveries", Icons.Outlined.Pets, { openMisoHome(context, classicRoom = true) })
                         HomeAction("Reading history", "Your recently opened books", Icons.Outlined.History, { tab = "History" })
                         HomeAction("Saved highlights & quotes", "Passages saved from your books", Icons.Outlined.FormatQuote, { savedQuotes = true })
+                        HomeAction("FolioBook downloads", "Download linked eBooks and audiobooks", Icons.Outlined.Download, { bookDownloads = true })
                         HomeAction("Reader settings", "Typography, page turns and tap zones", Icons.Outlined.MenuBook, { readerSettings = true })
                         HomeAction("Speech settings", "Offline voices and playback speed", Icons.Outlined.RecordVoiceOver, { speechSettings = true })
                         HomeAction("Voice packs", "Listen to samples and download offline voices", Icons.Outlined.Download, { voicePacks = true })
@@ -275,6 +281,9 @@ fun FolioHome(model: LibraryViewModel, open: (Book) -> Unit, speech: (Book) -> U
         if(audioSettings)AudioSettingsSheet{audioSettings=false}
         if (updates) AppUpdatesSheet(close = { updates = false })
         if (voicePacks) VoicePacksPanel(close = { voicePacks = false })
+        if (bookDownloads) FolioBookDownloadsSheet(audioStore, read = { id ->
+            model.store.books.value.firstOrNull { it.id == id }?.let(open)
+        }, close = { bookDownloads = false })
         if (speechSettings) ModalBottomSheet(onDismissRequest = { speechSettings = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             SpeechPanel("", null, settingsOnly = true) {}
         }

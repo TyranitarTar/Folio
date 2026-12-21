@@ -37,7 +37,7 @@ class CafeGodotStateTest {
         context.getSharedPreferences("cat-cafe",0).edit().putLong("balance",123).commit()
         val store=CafeGodotState(context);store.initialize()
         val loaded=CafeGodotState(context).load()
-        assertEquals("climbing",loaded.getString("mode"));assertEquals("trot",loaded.getString("pace"))
+        assertEquals("climbing",loaded.getString("mode"));assertEquals("walk",loaded.getString("pace"))
         assertFalse(loaded.getBoolean("ambient"));assertTrue(loaded.getBoolean("reduced"))
         assertEquals(7,loaded.getJSONObject("counts").getInt("tunnel"))
         assertEquals(original,old.all)
@@ -46,11 +46,19 @@ class CafeGodotStateTest {
     @Test fun aFreshStoreReadsNewStateAndStaleWritersCannotEraseDiscoveries() {
         val context=context();val store=CafeGodotState(context)
         assertTrue(store.save("""{"version":1,"mode":"playful","pace":"sprint","density":96,"night":true,"counts":{"box":4}}"""))
+        assertEquals("run",CafeGodotState(context).load().getString("pace"))
         assertTrue(CafeGodotState(context).save("""{"mode":"manual","counts":{"box":1,"sleep":2}}"""))
         val reopened=CafeGodotState(context).load()
         assertEquals(4,reopened.getJSONObject("counts").getInt("box"))
         assertEquals(2,reopened.getJSONObject("counts").getInt("sleep"))
         assertEquals("manual",reopened.getString("mode"))
+    }
+    @Test fun everyLegacyPaceMapsToOneOfTheThreeGaits() {
+        val paces = mapOf("stroll" to "sneak", "trot" to "walk", "sprint" to "run",
+            "sneak" to "sneak", "walk" to "walk", "run" to "run")
+        paces.forEach { (stored, expected) ->
+            assertEquals(expected, CafeGodotState.sanitize("""{"pace":"$stored"}""").getString("pace"))
+        }
     }
     @Test fun invalidInputCannotPersistUnknownKeysUnsafeActorPositionsOrFractionalCounts() {
         val clean=CafeGodotState.sanitize("""{"mode":"teleport","pace":"warp","density":4096,"ambient":"false","counts":{"eat":2.1,"drink":-1,"box":"3","sleep":4,"balance":999},"at":[99,99],"support":"air","balance":999}""")

@@ -98,7 +98,7 @@ class SourceBrowserModel(app: Application) : AndroidViewModel(app) {
 }
 
 @Composable
-fun SourceBrowser(open: (Book) -> Unit, importLocal: () -> Unit, sample: () -> Unit) {
+fun SourceBrowser(open: (Book) -> Unit, importLocal: () -> Unit, sample: () -> Unit, folioBooks: () -> Unit) {
     val model: SourceBrowserModel = viewModel()
     val state by model.state.collectAsStateWithLifecycle()
     val jobs by model.downloads.entries.collectAsStateWithLifecycle()
@@ -128,6 +128,7 @@ fun SourceBrowser(open: (Book) -> Unit, importLocal: () -> Unit, sample: () -> U
             }
             else -> if (state.source == null) LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 item { Text("Book sources", style = MaterialTheme.typography.titleMedium) }
+                item { SourceAction("FolioBook downloads", "eBooks with synchronized audiobooks", Icons.Outlined.Headphones, folioBooks) }
                 item { SourceAction("Project Gutenberg", "English and Danish classics · EPUB downloads", Icons.Outlined.Public) { model.source(BookSource.GUTENBERG) } }
                 item { SourceAction("Wikisource", "English and Danish works · prepared EPUBs", Icons.Outlined.Public) { model.source(BookSource.WIKISOURCE) } }
                 item { Text("Choose a source, find a work, and download it directly into your library. Downloaded books are available offline.", style = MaterialTheme.typography.bodyMedium) }

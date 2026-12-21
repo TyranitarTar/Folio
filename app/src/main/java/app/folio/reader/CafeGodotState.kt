@@ -53,7 +53,11 @@ internal class CafeGodotState(context: Context) {
             val source=if(json.length<=MAX_BYTES) runCatching { JSONObject(json) }.getOrNull() ?: JSONObject() else JSONObject()
             fun bool(key:String,fallback:Boolean)=source.opt(key).let { if(it is Boolean) it else fallback }
             val mode=source.optString("mode").takeIf { it in cafeRoomModes } ?: "random"
-            val pace=source.optString("pace").takeIf { it in cafeRoomPaces } ?: "walk"
+            val pace = when (source.optString("pace")) {
+                "stroll", "sneak" -> "sneak"
+                "run", "sprint" -> "run"
+                else -> "walk"
+            }
             val density=source.optInt("density",128).takeIf { it==96 || it==128 } ?: 128
             return JSONObject().put("version",1).put("mode",mode).put("pace",pace).put("density",density)
                 .put("ambient",bool("ambient",true)).put("reduced",bool("reduced",false)).put("night",bool("night",false))

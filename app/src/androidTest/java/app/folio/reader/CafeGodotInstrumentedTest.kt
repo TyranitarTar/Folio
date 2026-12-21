@@ -94,6 +94,10 @@ class CafeGodotInstrumentedTest {
         return result
     }
     private suspend fun enter():JSONObject {
+        app.startActivity(Intent(app,CafeActivity::class.java).putExtra("classicRoom",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return ready()
+    }
+    private suspend fun stories():JSONObject {
         val tab=device.wait(Until.findObject(By.desc("Café tab")),15000)
         assertNotNull("Folio Café navigation",tab);tab.click()
         return ready()
@@ -119,7 +123,7 @@ class CafeGodotInstrumentedTest {
     @Test fun navigationMigrationMenusScrollAndRestartPreservePreferencesAndDiscoveries()=runBlocking<Unit> {
         ActivityScenario.launch<MainActivity>(Intent(app,MainActivity::class.java)).use {
             val first=enter();val firstPid=pid(process)
-            assertEquals("manual",first.getString("mode"));assertEquals("sprint",first.getString("pace"))
+            assertEquals("manual",first.getString("mode"));assertEquals("run",first.getString("pace"))
             assertEquals(2,first.getJSONObject("counts").getInt("sleep"))
             shot("native-room")
             val x=(device.displayWidth*(if(device.displayWidth>device.displayHeight).1 else .2)).toInt()
@@ -133,11 +137,11 @@ class CafeGodotInstrumentedTest {
             phase="Back closes menu";device.pressBack();waitFor { state().optString("menu")=="" }
             assertEquals(firstPid,pid(process))
             phase="idle camera settles";waitFor { state().optInt("fps_limit")==8 }
-            state(JSONObject().put("settings",JSONObject().put("mode","manual").put("pace","trot").put("density",96).put("ambient",false)))
-            phase="apply preferences";waitFor { val value=state();value.optInt("density")==96 && value.optString("pace")=="trot" }
+            state(JSONObject().put("settings",JSONObject().put("mode","manual").put("pace","sneak").put("density",96).put("ambient",false)))
+            phase="apply preferences";waitFor { val value=state();value.optInt("density")==96 && value.optString("pace")=="sneak" }
             phase="Back destroys engine";device.pressBack();waitFor { pid(process).isEmpty() }
             enter();assertNotEquals(firstPid,pid(process))
-            val reopened=state();assertEquals(96,reopened.getInt("density"));assertEquals("trot",reopened.getString("pace"))
+            val reopened=state();assertEquals(96,reopened.getInt("density"));assertEquals("sneak",reopened.getString("pace"))
             assertFalse(reopened.getBoolean("ambient"));assertEquals(2,reopened.getJSONObject("counts").getInt("sleep"))
             assertEquals("floor",reopened.getString("support"));assertEquals(0.0,reopened.getDouble("z"),.001)
         }
@@ -158,6 +162,46 @@ class CafeGodotInstrumentedTest {
             waitFor { val value=state();!value.optBoolean("busy") && value.optString("support")=="floor" }
             val saved=store.load().getJSONObject("counts")
             cafeRoomActions.keys.forEach { assertTrue("Discovery missing: $it",saved.optInt(it)>0) }
+        }
+    }
+
+    @Test fun storiesReturnAndBackgroundKeepNarrationPlaying()=runBlocking<Unit> {
+        AudiobookController.stop(app);waitFor { !AudiobookController.serviceRunning }
+        val input=Audio016InstrumentedTest().fixture();val book=app.audiobooks.importBundle(Uri.fromFile(input))
+        try {
+            ActivityScenario.launch<MainActivity>(Intent(app,MainActivity::class.java)).use {
+                val mainPid=pid(app.packageName)
+                AudiobookController.start(app,book.id,0,10000,true)
+                waitFor { AudiobookController.state.value.id==book.id && AudiobookController.state.value.playing }
+                val start=AudiobookController.state.value.positionMs
+                val opened=stories()
+                assertEquals("0.4",opened.getString("version"))
+                assertTrue(opened.getInt("story") in 1..10)
+                assertEquals("skit",opened.getString("phase"))
+                val firstPid=pid(process)
+                assertTrue("Portrait should stay portrait", device.displayHeight > device.displayWidth)
+                shot("020-story")
+                device.pressBack()
+                phase="story ending"
+                waitFor { state().optString("phase")=="end" }
+                assertEquals(15,state().getInt("fps_limit"))
+                delay(500)
+                shot("020-end")
+                device.pressBack()
+                waitFor { pid(process).isEmpty() }
+                assertTrue(AudiobookController.state.value.playing)
+                stories()
+                assertNotEquals(firstPid,pid(process))
+                device.pressHome()
+                waitFor { pid(process).isEmpty() }
+                assertEquals(mainPid,pid(app.packageName))
+                assertTrue(AudiobookController.state.value.positionMs>start)
+                assertTrue(AudiobookController.state.value.playing)
+            }
+        } finally {
+            library();waitFor { pid(process).isEmpty() }
+            AudiobookController.stop(app);waitFor { !AudiobookController.serviceRunning }
+            app.audiobooks.remove(book.id);book.bookId?.let { app.library.removeBook(it) };input.delete()
         }
     }
 
@@ -208,3 +252,4 @@ class CafeGodotInstrumentedTest {
         }
     }
 }
+

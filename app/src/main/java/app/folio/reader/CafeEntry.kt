@@ -10,9 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-internal fun openMisoHome(context:Context) {
+internal fun openMisoHome(context:Context, classicRoom:Boolean=false) {
     CafeGodotState(context).initialize()
-    context.startActivity(Intent(context,CafeActivity::class.java))
+    context.startActivity(Intent(context,CafeActivity::class.java).putExtra("classicRoom", classicRoom))
 }
 
 @Composable internal fun CafeScreen(foremost:Boolean=true) {

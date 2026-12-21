@@ -36,8 +36,9 @@ class CafeActivity : GodotActivity() {
                 window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON!=0).toString()
         }
     }
+    private val classic get() = intent.getBooleanExtra("classicRoom", false)
     override fun getCommandLine(): MutableList<String> = super.getCommandLine().toMutableList().apply {
-        addAll(listOf("--main-pack","res://cafe-engine/miso-home.pck","--rendering-method","gl_compatibility","--audio-driver","Dummy"))
+        addAll(listOf("--main-pack",if (classic) "res://cafe-engine/miso-home.pck" else "res://cafe-engine/cafe04.pck","--rendering-method","gl_compatibility","--audio-driver","Dummy"))
     }
     override fun getHostPlugins(engine:Godot): Set<GodotPlugin> = super.getHostPlugins(engine)+
         CafeGodotBridge(engine,this).also { bridge=it }
@@ -47,7 +48,7 @@ class CafeActivity : GodotActivity() {
         loading=LinearLayout(this).also { box ->
             box.orientation=LinearLayout.VERTICAL;box.gravity=Gravity.CENTER
             box.setPadding(32,32,32,32);box.setBackgroundColor(Color.rgb(242,235,223))
-            box.addView(TextView(this).apply { text="Åbner Misos hjem…";textSize=22f;setTextColor(Color.rgb(57,73,63)) })
+            box.addView(TextView(this).apply { text=if (classic) "Åbner Misos hjem…" else "Åbner Cat Café…";textSize=22f;setTextColor(Color.rgb(57,73,63)) })
             addContentView(box,ViewGroup.LayoutParams(-1,-1))
         }
         if(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0) {
@@ -55,12 +56,12 @@ class CafeActivity : GodotActivity() {
             registered=true
         }
         handler.postDelayed({ if(!ready.get() && !isFinishing) loading?.let { box ->
-            (box.getChildAt(0) as? TextView)?.text="Misos hjem kunne ikke åbnes."
+            (box.getChildAt(0) as? TextView)?.text="Caféen indlæses stadig…"
             box.addView(Button(this).apply { text="Tilbage til Folio";setOnClickListener { finish() } })
             box.addView(Button(this).apply { text="Åbn tidligere værelse";setOnClickListener {
                 startActivity(Intent(this@CafeActivity,CafeArchiveActivity::class.java).putExtra("classic",true));finish()
             } })
-        } },15_000)
+        } },10_000)
     }
     internal fun engineReady() {
         if(ready.compareAndSet(false,true)) runOnUiThread {
@@ -89,3 +90,4 @@ class CafeActivity : GodotActivity() {
         super.onDestroy()
     }
 }
+

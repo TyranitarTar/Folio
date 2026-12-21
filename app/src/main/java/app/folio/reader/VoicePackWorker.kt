@@ -29,12 +29,12 @@ internal object VoicePackHttp {
             setOf("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com")) { "Unsupported voice download redirect." }
         return uri.toASCIIString()
     }
-    fun open(url: String, headers: Map<String,String> = emptyMap()): HttpURLConnection {
+    fun open(url: String, headers: Map<String,String> = emptyMap(), userAgent: String = "Folio voice packs/0.9"): HttpURLConnection {
         var current=VoicePackCatalog.url(url)
         repeat(6) {
             val connection=URI(current).toURL().openConnection() as HttpURLConnection
             connection.instanceFollowRedirects=false;connection.connectTimeout=15000;connection.readTimeout=30000
-            connection.setRequestProperty("User-Agent","Folio voice packs/0.9")
+            connection.setRequestProperty("User-Agent",userAgent)
             connection.setRequestProperty("Accept-Encoding","identity")
             headers.forEach { (k,v)->connection.setRequestProperty(k,v) }
             try {

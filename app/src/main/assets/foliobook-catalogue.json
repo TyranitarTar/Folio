@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "books": [
+    {
+      "id": "fourth-wing",
+      "title": "Fourth Wing",
+      "url": "https://github.com/TyranitarTar/Folio/releases/download/foliobooks-v1/Fourth.Wing.lydbog-aligned-refined.foliobook",
+      "bytes": 468962334,
+      "sha256": "cfb1ecef05ba6023fee4ee7c980f0679f7ce2291ecf37dc24a58771a27b2b743",
+      "androidId": "340ad76e8080e8c0476a5fb519eec9baa1d4423193e6bd2aba70c5dbbb32cdbe",
+      "editionId": "folio-f71cc2d1929c646c775f1bb86f51caa2a48f37ab98b2cd7d8504e03fda4827f8",
+      "revision": 5
+    },
+    {
+      "id": "silvercloak-profetien",
+      "title": "Silvercloak: Profetien",
+      "url": "https://github.com/TyranitarTar/Folio/releases/download/foliobooks-v1/Silvercloak-Profetien-complete.foliobook",
+      "bytes": 347545835,
+      "sha256": "d1fb948c7719e0501ebcf914ac97a65721ec0f6e51e798a9ed3b07c44268b0cc",
+      "androidId": "5bb5d1cc6f50f8893e4e960af4d75caca3d8f1737b1c5464d9ddc913b7845e59"
+    }
+  ]
+}
