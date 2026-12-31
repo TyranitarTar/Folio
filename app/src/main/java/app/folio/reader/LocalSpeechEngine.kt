@@ -13,6 +13,7 @@ internal interface LocalSpeechEngine {
 }
 
 internal fun createLocalSpeechEngine(context: Context, backend: String, picoThreads: Int = 0,onPreparation:(String)->Unit = {}): LocalSpeechEngine = when (backend) {
+    "plapre4nano", "plapre4" -> P4Engine(context,backend,picoThreads,onPreparation)
     "pico" -> PicoEngine(context, picoThreads,onPreparation=onPreparation)
     "plapre3" -> PicoEngine(context,picoThreads,plapre3=true,onPreparation=onPreparation)
     "kokoro" -> object : LocalSpeechEngine {

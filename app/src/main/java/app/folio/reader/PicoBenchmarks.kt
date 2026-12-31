@@ -26,7 +26,7 @@ internal object PicoBenchmarks {
     private var job:Job?=null
     private val execution=Mutex()
     @Volatile private var activeRun:Job?=null
-    @Volatile private var engine:PicoEngine?=null
+    @Volatile private var engine:LocalSpeechEngine?=null
     suspend fun loadReport(context:Context,backend:String) {
         if(mutable.value.running)return
         val text=withContext(Dispatchers.IO) { File(context.filesDir,"diagnostics/$backend-benchmark.json").takeIf { it.isFile && it.length()<2_000_000 }?.readText() }
@@ -34,19 +34,19 @@ internal object PicoBenchmarks {
             mutable.value=PicoBenchmarkState(message="Saved report from this device",report=text,backend=backend)
     }
     fun cancel() { job?.cancel();activeRun?.cancel();engine?.cancelGeneration() }
-    fun start(context:Context,backend:String="pico",wordTarget:Int=0,preload:Int=4,playbackRate:Float=1f,audible:Boolean=true,startupSeconds:Int=12,compareThreads:Boolean=false) {
-        require(backend in setOf("pico","plapre3"))
+    fun start(context:Context,backend:String="pico",wordTarget:Int=0,preload:Int=4,playbackRate:Float=1f,audible:Boolean=true,startupSeconds:Int=12,compareThreads:Boolean=false,extended:Boolean=false) {
+        require(backend in setOf("pico","plapre3","plapre4nano","plapre4"))
         if(mutable.value.running || job?.isActive==true) return
         val app=context.applicationContext as FolioApp
         if(SpeechController.serviceRunning) { mutable.value=PicoBenchmarkState(message="Stop narration before benchmarking.");return }
-        mutable.value=PicoBenchmarkState(running=true,message="Preparing ${if(backend=="plapre3")"Plapre 3" else "Pico"} benchmark…",backend=backend,startedAt=android.os.SystemClock.elapsedRealtime())
+        mutable.value=PicoBenchmarkState(running=true,message="Preparing ${SpeechSettings(backend=backend).engineLabel} benchmark…",backend=backend,startedAt=android.os.SystemClock.elapsedRealtime())
         job=scope.launch {
             val wake=app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Folio:PicoBenchmark")
             try {
                 wake.acquire(30*60*1000L)
                 val settings=SpeechSettings.load(app).copy(backend=backend)
                 val selectedThreads=settings.inferenceThreads.takeIf{it>0} ?: Runtime.getRuntime().availableProcessors().coerceIn(1,4)
-                val result=run(app,counts=if(compareThreads)listOf(1,2,4,6,8) else listOf(selectedThreads),rounds=if(compareThreads)2 else 1,groups=compareThreads,startupSeconds=startupSeconds,progress={ mutable.value=mutable.value.copy(message=it) },backend=backend,wordTarget=wordTarget,preload=preload,playbackRate=playbackRate,audible=audible)
+                val result=run(app,counts=if(compareThreads)listOf(1,2,3,4,6,8) else listOf(selectedThreads),rounds=if(compareThreads)2 else 1,groups=compareThreads && !backend.isP4,extended=extended,startupSeconds=startupSeconds,progress={ mutable.value=mutable.value.copy(message=it) },backend=backend,wordTarget=wordTarget,preload=preload,playbackRate=playbackRate,audible=audible)
                 mutable.value=mutable.value.copy(phase="Saving report")
                 val report=result.toString(2)
                 withContext(Dispatchers.IO) { val folder=File(app.filesDir,"diagnostics").apply{mkdirs()};File(folder,"$backend-benchmark.json").writeText(report) }
@@ -56,21 +56,21 @@ internal object PicoBenchmarks {
             finally { if(wake.isHeld)wake.release();job=null }
         }
     }
-    suspend fun run(context:Context, progress:(String)->Unit = {}, counts:List<Int> = listOf(1,2,4,6,8), rounds:Int=2, groups:Boolean=true,backend:String="pico",wordTarget:Int=0,preload:Int=4,playbackRate:Float=1f,audible:Boolean=false,startupSeconds:Int=12):JSONObject {
-        require(backend in setOf("pico","plapre3"))
-        check(execution.tryLock()) { "A Pico benchmark is already running." }
+    suspend fun run(context:Context, progress:(String)->Unit = {}, counts:List<Int> = listOf(1,2,3,4,6,8), rounds:Int=2, groups:Boolean=true,backend:String="pico",wordTarget:Int=0,preload:Int=4,playbackRate:Float=1f,audible:Boolean=false,startupSeconds:Int=12,extended:Boolean=false):JSONObject {
+        require(backend in setOf("pico","plapre3","plapre4nano","plapre4"))
+        check(execution.tryLock()) { "A speech benchmark is already running." }
         try {
             check(!SpeechController.serviceRunning) { "Stop narration before benchmarking." }
             activeRun=currentCoroutineContext()[Job]
             mutable.value=mutable.value.copy(running=true,backend=backend,report=null)
-            return measure(context,progress={ mutable.value=mutable.value.copy(message=it);progress(it) },counts,rounds,groups,backend,wordTarget,preload,playbackRate,audible,startupSeconds)
+            return measure(context,progress={ mutable.value=mutable.value.copy(message=it);progress(it) },counts,rounds,groups,backend,wordTarget,preload,playbackRate,audible,startupSeconds,extended)
         } finally {
             engine?.close();engine=null;activeRun=null
             mutable.value=mutable.value.copy(running=false,finishedAt=android.os.SystemClock.elapsedRealtime())
             execution.unlock()
         }
     }
-    private suspend fun measure(context:Context, progress:(String)->Unit, counts:List<Int>, rounds:Int, groups:Boolean,backend:String,wordTarget:Int,preload:Int,playbackRate:Float,audible:Boolean,startupSeconds:Int):JSONObject {
+    private suspend fun measure(context:Context, progress:(String)->Unit, counts:List<Int>, rounds:Int, groups:Boolean,backend:String,wordTarget:Int,preload:Int,playbackRate:Float,audible:Boolean,startupSeconds:Int,extended:Boolean):JSONObject {
         require(wordTarget in 0..35 && preload in 1..32 && playbackRate in .5f..3f && startupSeconds in 0..30)
         mutable.value=mutable.value.copy(startedAt=android.os.SystemClock.elapsedRealtime(),completed=0,total=rounds*counts.size+(if(groups)6 else 0)+1+(if(audible)1 else 0))
         require(counts.isNotEmpty() && counts.all{it in 1..8} && rounds in 1..3)
@@ -87,28 +87,30 @@ internal object PicoBenchmarks {
             currentCoroutineContext().ensureActive()
             mutable.value=mutable.value.copy(phase="Loading / warm-up")
             progress("Round ${round+1}/$rounds · $threads inference threads · warming up")
-            val local=PicoEngine(app,threads,plapre3=backend=="plapre3",onPreparation={progress(it)});engine=local
+            val local=createLocalSpeechEngine(app,backend,threads,onPreparation={progress(it)});engine=local
             try {
-                local.prepare();local.generate("Godmorgen. Hun åbner sin bog.",selected.copy(picoThreads=threads,plapre3Threads=threads))
+                val loading=System.nanoTime();local.prepare();val loadMs=(System.nanoTime()-loading)/1e6
+                val cold=System.nanoTime();local.generate("Godmorgen. Hun åbner sin bog.",selected.withThreads(threads))
+                val firstMs=(System.nanoTime()-cold)/1e6
                 mutable.value=mutable.value.copy(phase="Generation")
                 progress("Round ${round+1}/$rounds · measuring $threads threads")
                 val cpu=Process.getElapsedCpuTime();val began=System.nanoTime()
-                val clip=local.generate(prompt,selected.copy(picoThreads=threads,plapre3Threads=threads))
+                val clip=local.generate(prompt,selected.withThreads(threads))
                 val wall=(System.nanoTime()-began)/1e6;val cpuMs=Process.getElapsedCpuTime()-cpu
-                val profile=local.lastProfile
-                trials.put(JSONObject().put("round",round).put("threads",threads).put("wallMillis",wall)
+                val profile=(local as? PicoEngine)?.lastProfile
+                trials.put(JSONObject().put("loadMs",loadMs).put("firstPassageMs",firstMs).put("round",round).put("threads",threads).put("wallMillis",wall)
                     .put("processCpuMillis",cpuMs).put("averageProcessCpuCores",cpuMs/wall)
                     .put("audioSeconds",clip.samples.size.toDouble()/clip.sampleRate).put("rtf",wall*clip.sampleRate/clip.samples.size/1000)
-                    .put("prefillMillis",profile[0]/1e6).put("decodeMillis",profile[1]/1e6).put("samplingMillis",profile[2]/1e6)
+                    .apply { if(profile!=null) put("prefillMillis",profile[0]/1e6).put("decodeMillis",profile[1]/1e6).put("samplingMillis",profile[2]/1e6)
                     .put("kanadeMillis",profile[3]/1e6).put("hiftMillis",profile[4]/1e6).put("audioCodes",profile[6])
-                    .put("nativeTotalMillis",profile[5]/1e6).put("audioCodesPerSecond",profile[6]*1e9/profile[5])
+                    .put("nativeTotalMillis",profile[5]/1e6).put("audioCodesPerSecond",profile[6]*1e9/profile[5]) }
                     .put("audioDigest",clip.digest).put("words",prompt.split(' ').size).put("device",device(app)))
                 milestone()
             } finally { local.close();engine=null }
         }
         val grouping=JSONArray()
         if(groups) {
-            val local=PicoEngine(app,4,plapre3=backend=="plapre3",onPreparation={progress(it)});engine=local
+            val local=createLocalSpeechEngine(app,backend,4,onPreparation={progress(it)});engine=local
             try {
                 local.prepare();local.generate("Hun læser videre.",selected)
                 for(number in 2..4) {
@@ -130,14 +132,14 @@ internal object PicoBenchmarks {
         progress("Measuring generation with $preload preloaded passages at ${playbackRate}× simulated playback")
         val measured=(0 until trials.length()).map { trials.getJSONObject(it) }
         val best=measured.groupBy { it.getInt("threads") }.minBy { (_,rows)->rows.map { it.getDouble("rtf") }.average() }.key
-        val local=PicoEngine(app,best,plapre3=backend=="plapre3",onPreparation={progress(it)});engine=local
+        val local=createLocalSpeechEngine(app,backend,best,onPreparation={progress(it)});engine=local
         val buffered=JSONArray();var stallSeconds=0.0;var stalls=0;var generationSeconds=0.0;var playEnd=0.0;var generatedAudio=0.0;var initialCount=0;var playbackStarted=false;var initialBufferedSeconds=0.0
         try {
             local.prepare()
             for(index in 0 until 12) {
                 currentCoroutineContext().ensureActive()
                 progress("Buffer simulation · passage ${index+1}/12")
-                val began=System.nanoTime();val clip=local.generate(prompts[index%prompts.size],selected.copy(picoThreads=best,plapre3Threads=best))
+                val began=System.nanoTime();val clip=local.generate(prompts[index%prompts.size],selected.withThreads(best))
                 val compute=(System.nanoTime()-began)/1e9;val duration=clip.samples.size.toDouble()/clip.sampleRate
                 generationSeconds+=compute;generatedAudio+=duration
                 buffered.put(JSONObject().put("computeSeconds",compute).put("audioSeconds",duration))
@@ -156,6 +158,7 @@ internal object PicoBenchmarks {
             .put("actualWords",prompt.split(' ').size).put("threads",best).put("generationSeconds",generationSeconds).put("audioSeconds",generatedAudio)
             .put("simulatedStalls",stalls).put("simulatedStallSeconds",stallSeconds).put("passages",buffered)
             .put("method","Real sequential generation; modeled audio consumption after preloading. No physical playback, Bluetooth or real queue stall measurement.")
+        val samples=JSONArray()
         val live=if(audible) {
             mutable.value=mutable.value.copy(phase="Live audio playback")
             val audio=app.getSystemService(android.media.AudioManager::class.java)
@@ -163,16 +166,17 @@ internal object PicoBenchmarks {
                 .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setOnAudioFocusChangeListener { change->if(change<0)cancel() }.build()
             check(audio.requestAudioFocus(focus)==android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED){"Audio focus is unavailable; stop other playback and retry."}
-            val playbackEngine=PicoEngine(app,best,plapre3=backend=="plapre3",onPreparation={progress(it)});engine=playbackEngine
+            val playbackEngine=createLocalSpeechEngine(app,backend,best,onPreparation={progress(it)});engine=playbackEngine
             try {
                 playbackEngine.prepare()
-                LiveSpeechBenchmark.run(preload,12,playbackRate,progress,startupSeconds) {index->
-                    playbackEngine.generate(prompts[index%prompts.size],selected.copy(picoThreads=best,plapre3Threads=best))
+                LiveSpeechBenchmark.run(preload,if(extended)60 else 12,playbackRate,progress,startupSeconds) {index->
+                    if(index%5==0) samples.put(device(app).put("passage",index+1))
+                    playbackEngine.generate(prompts[index%prompts.size],selected.withThreads(best))
                 }
             } finally {playbackEngine.close();engine=null;audio.abandonAudioFocusRequest(focus)}
         } else null
         if(audible)milestone()
-        return JSONObject().put("schema",2).put("appVersion",app.packageManager.getPackageInfo(app.packageName,0).versionName).put("backend",backend).put("initialDevice",initialDevice).put("device",device(app)).put("trials",trials).put("grouping",grouping).put("bufferSimulation",buffer).put("livePlayback",live ?: JSONObject.NULL).put("requestedWords",wordTarget).put("startupBufferSeconds",startupSeconds).put("actualWordCounts",JSONArray(prompts.map{it.split(' ').size})).put("voice",selected.localVoice)
+        return JSONObject().put("deviceSamples",samples).put("workers",1).put("schema",2).put("appVersion",app.packageManager.getPackageInfo(app.packageName,0).versionName).put("backend",backend).put("initialDevice",initialDevice).put("device",device(app)).put("trials",trials).put("grouping",grouping).put("bufferSimulation",buffer).put("livePlayback",live ?: JSONObject.NULL).put("requestedWords",wordTarget).put("startupBufferSeconds",startupSeconds).put("actualWordCounts",JSONArray(prompts.map{it.split(' ').size})).put("voice",selected.localVoice)
             .put("notes","Warmup and model loading excluded. CPU cores is process CPU time / wall time, including UI work; not per-model exclusive. Source playback rate is 1x. No listening cursor or voice preference changed.")
     }
     private fun device(context:Context):JSONObject {

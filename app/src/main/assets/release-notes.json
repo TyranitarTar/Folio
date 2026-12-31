@@ -4,6 +4,16 @@
 
   "releases": [
     {
+      "version": "0.21.0",
+      "date": "2026-12-31",
+      "summary": "New Danish AI voices from Plapre 4 Nano and Plapre 4.",
+      "changes": [
+        "Preview Freja and Søren under More → Voice packs. Download Nano for live listening or the full model for chapter preparation.",
+        "Test a single narration worker at your preferred speed and save the measured CPU setting for each model.",
+        "Existing voices, books and listening positions stay available."
+      ]
+    },
+    {
       "version": "0.20.0",
       "date": "2026-12-19",
       "summary": "Camille joins Miso in Cat Café.",

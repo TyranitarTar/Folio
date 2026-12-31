@@ -22,11 +22,11 @@ internal object VoicePackCatalog {
             val p=packs.getJSONObject(n)
             val id=p.getString("id").also { require(it.matches(Regex("[a-z0-9-]{1,48}"))) }
             val version=p.getString("version").also { require(it.matches(Regex("[a-zA-Z0-9._-]{1,160}"))) }
-            val backend=p.getString("backend").also { require(it in setOf("kokoro","supertonic","pico","plapre3")) }
-            require(p.getString("runtime")==when(backend){"plapre3"->"plapre3-fp32-onnx-v1";"pico"->"pico-onnx-v1";else->"sherpa-onnx-1.13.8"})
-            val fileLimit=if(backend=="plapre3")2L*1024*1024*1024 else 512L*1024*1024
-            val expandedLimit=if(backend=="plapre3")3L*1024*1024*1024 else 768L*1024*1024
-            val archiveLimit=if(backend=="plapre3")2L*1024*1024*1024-1 else 512L*1024*1024
+            val backend=p.getString("backend").also { require(it in setOf("kokoro","supertonic","pico","plapre3","plapre4nano","plapre4")) }
+            require(p.getString("runtime")==when(backend){"plapre4","plapre4nano"->"pocket-xn-v1";"plapre3"->"plapre3-fp32-onnx-v1";"pico"->"pico-onnx-v1";else->"sherpa-onnx-1.13.8"})
+            val fileLimit=if(backend=="plapre3" || backend=="plapre4")2L*1024*1024*1024 else 512L*1024*1024
+            val expandedLimit=if(backend=="plapre3" || backend=="plapre4")3L*1024*1024*1024 else 768L*1024*1024
+            val archiveLimit=if(backend=="plapre3" || backend=="plapre4")2L*1024*1024*1024-1 else 512L*1024*1024
             val array=p.getJSONArray("files");require(array.length() in 1..5000)
             val required=mutableSetOf<String>()
             val files=(0 until array.length()).map { i -> val f=array.getJSONObject(i)

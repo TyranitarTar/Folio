@@ -62,7 +62,7 @@ private data class VoiceCleanupRequest(val kind:VoiceCleanup,val entries:List<Vo
                 refresh={storageRefresh++},clean={kind->cleanup=VoiceCleanupRequest(kind,inventory?.reclaimable(kind).orEmpty())},cancel={cleanupJob?.cancel();storageMessage="Cleanup cancelled. Refreshing remaining files."}) }
             items(store.catalog.sortedBy { if(it.backend==initialBackend)0 else 1 },key={it.id}) { pack ->
                 val state=states.getValue(pack.id)
-                val compatible=pack.backend!="plapre3" || android.os.Process.is64Bit()
+                val compatible=(pack.backend!="plapre3" && !pack.backend.isP4) || android.os.Process.is64Bit()
                 var expanded by rememberSaveable(pack.id) { mutableStateOf(false) }
                 var language by rememberSaveable(pack.id) { mutableStateOf(pack.languages.first()) }
                 var voiceId by rememberSaveable(pack.id) { mutableStateOf(pack.voices.first { it.language==language }.id) }
@@ -74,6 +74,7 @@ private data class VoiceCleanupRequest(val kind:VoiceCleanup,val entries:List<Vo
                 val requestedSettings=baseSettings.copy(backend=pack.backend,
                     aiVoice=if(pack.backend=="kokoro")voice.id.toInt() else baseSettings.aiVoice,
                     picoVoice=if(pack.backend=="pico")voice.id.toInt() else baseSettings.picoVoice,
+                    p4Voice=if(pack.backend.isP4)voice.id.toInt() else baseSettings.p4Voice,
                     plapre3Voice=if(pack.backend=="plapre3")voice.id.toInt() else baseSettings.plapre3Voice,
                     supertonicVoice=if(pack.backend=="supertonic")voice.id.toInt() else baseSettings.supertonicVoice,supertonicLanguage=language)
                 ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -82,6 +83,8 @@ private data class VoiceCleanupRequest(val kind:VoiceCleanup,val entries:List<Vo
                         TextButton(onClick={expanded=!expanded}) { Text(if(expanded)"Less" else "Details") }
                     }
                     Text(when(pack.backend) {
+                        "plapre4nano" -> "Danish · Freja & Søren · start here for live narration"
+                        "plapre4" -> "Danish · full model · prepare chapters ahead"
                         "pico" -> "Danish neural voice · Z Flip7-class; S10 may buffer"
                         "plapre3" -> "Full-size Danish · very high demand; desktop recommended"
                         "kokoro" -> "English neural voice · low device demand"
@@ -95,6 +98,7 @@ private data class VoiceCleanupRequest(val kind:VoiceCleanup,val entries:List<Vo
                     }
                     if(expanded) {
                         Text("Compare samples for voice quality. Device guidance does not guarantee real-time playback.",style=MaterialTheme.typography.bodySmall)
+                        if(pack.backend.isP4)Text("AI voices · 64-bit Android · "+pack.license,style=MaterialTheme.typography.bodySmall)
                         if(pack.backend=="plapre3")Text(if(compatible)"Sustained mobile narration is unverified, including Galaxy S26-class devices." else "Needs 64-bit Android; samples remain available.",style=MaterialTheme.typography.bodySmall)
                         if(pack.languages.size>1)FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             pack.languages.forEach { code -> FilterChip(language==code,{samples.stop();SpeechController.cancelPreview(context);language=code},label={Text(if(code=="da")"Dansk" else "English")}) }

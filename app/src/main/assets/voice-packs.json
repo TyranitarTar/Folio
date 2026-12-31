@@ -2704,6 +2704,134 @@
         }
       ],
       "license": "Plapre 3: syv.ai, CC-BY-4.0. Kanade: MIT. HiFT: Apache-2.0. FP32 Folio ONNX conversion; attribution and complete licenses in pack. 64-bit Android required."
+    },
+    {
+      "id": "plapre4nano",
+      "backend": "plapre4nano",
+      "label": "Plapre 4 Nano · Dansk",
+      "runtime": "pocket-xn-v1",
+      "languages": [
+        "da"
+      ],
+      "url": "https://github.com/TyranitarTar/Folio/releases/download/voice-packs-plapre4-v1/plapre4nano-da-v1.zip",
+      "version": "plapre4nano-e6f18e8c82-xn-v1",
+      "files": [
+        {
+          "name": "model.safetensors",
+          "bytes": 438033312,
+          "sha256": "db6292e6bb2fedf8830a8bdb4529d1811d1a6ad2a006ca2ace539f5e026873f9"
+        },
+        {
+          "name": "tokenizer.model",
+          "bytes": 62746,
+          "sha256": "d02530be1251c68bcc76393d5c42518535e7c71db3ad1ebb2e1c962ab3e1c83b"
+        },
+        {
+          "name": "freja.safetensors",
+          "bytes": 3245872,
+          "sha256": "b06516719a406b688ccd4ae1d277d24e7e89d4377aba6d846953a3c832485cce"
+        },
+        {
+          "name": "soren.safetensors",
+          "bytes": 2164528,
+          "sha256": "cf66fd963e9e61d9bcc37b92bf715e3ffd3215d39881c9df298a8e12819c4cba"
+        },
+        {
+          "name": "LICENSE.txt",
+          "bytes": 269,
+          "sha256": "08a41a6c2e6e2e0c731776aa97dddee217c2e9236133b7940b03e72ab9a872fe"
+        }
+      ],
+      "expandedBytes": 443506727,
+      "voices": [
+        {
+          "id": "0",
+          "label": "Freja",
+          "language": "da",
+          "sample": {
+            "url": "https://github.com/TyranitarTar/Folio/releases/download/voice-packs-plapre4-v1/plapre4nano-Freja.wav",
+            "bytes": 218924,
+            "sha256": "51323771a959b860e557d5a214b9a7e23370c12c0ff0d6f72f0f5050eab47f6f"
+          }
+        },
+        {
+          "id": "1",
+          "label": "Søren",
+          "language": "da",
+          "sample": {
+            "url": "https://github.com/TyranitarTar/Folio/releases/download/voice-packs-plapre4-v1/plapre4nano-Soren.wav",
+            "bytes": 218924,
+            "sha256": "6f3114c33745e1b08d9c77f3559a279228fdcaf9b6dd4ac15edf86b2ca674259"
+          }
+        }
+      ],
+      "license": "AI speech · syv.ai Plapre 4 Nano (based on Kyutai Pocket TTS) · CC BY 4.0 · https://huggingface.co/syvai/plapre-4-nano · https://creativecommons.org/licenses/by/4.0/ · Original model files, Folio native runtime.",
+      "bytes": 443507283,
+      "sha256": "c7730c48454f166ff2be97b7301a790b511f4f453181c55c9244aff821a261da"
+    },
+    {
+      "id": "plapre4",
+      "backend": "plapre4",
+      "label": "Plapre 4 · Dansk",
+      "runtime": "pocket-xn-v1",
+      "languages": [
+        "da"
+      ],
+      "url": "https://github.com/TyranitarTar/Folio/releases/download/voice-packs-plapre4-v1/plapre4-da-v1.zip",
+      "version": "plapre4-0f6a72dda1-xn-v1",
+      "files": [
+        {
+          "name": "model.safetensors",
+          "bytes": 1344315200,
+          "sha256": "73e8b2fd145e357eaec6ff0d0a77fa053d170071be0a3b3d8f601bbd6619d6a1"
+        },
+        {
+          "name": "tokenizer.model",
+          "bytes": 62746,
+          "sha256": "d02530be1251c68bcc76393d5c42518535e7c71db3ad1ebb2e1c962ab3e1c83b"
+        },
+        {
+          "name": "freja.safetensors",
+          "bytes": 12983600,
+          "sha256": "deedbd2521c5dd31d7fbea141b63bb6be0db0131d50300727d7b7be65c7ab154"
+        },
+        {
+          "name": "soren.safetensors",
+          "bytes": 8658208,
+          "sha256": "a2044c4c31119485804ca90abf268422fcadd3df54820c8b611cd9c223ce0df9"
+        },
+        {
+          "name": "LICENSE.txt",
+          "bytes": 259,
+          "sha256": "63a4ca7ce4853f38186455104bb674456ac455be08a3ed415abe9f83166ec706"
+        }
+      ],
+      "expandedBytes": 1366020013,
+      "voices": [
+        {
+          "id": "0",
+          "label": "Freja",
+          "language": "da",
+          "sample": {
+            "url": "https://github.com/TyranitarTar/Folio/releases/download/voice-packs-plapre4-v1/plapre4-Freja.wav",
+            "bytes": 226604,
+            "sha256": "2b7d262a829cf85692490c191a660b6af46dec1e37b50acf56f51af9f0a93102"
+          }
+        },
+        {
+          "id": "1",
+          "label": "Søren",
+          "language": "da",
+          "sample": {
+            "url": "https://github.com/TyranitarTar/Folio/releases/download/voice-packs-plapre4-v1/plapre4-Soren.wav",
+            "bytes": 215084,
+            "sha256": "4650a5d6a4d29fa9784da4cd9ffcd6770af2105ab61e7bb3e64a78163e76c9f9"
+          }
+        }
+      ],
+      "license": "AI speech · syv.ai Plapre 4 (based on Kyutai Pocket TTS) · CC BY 4.0 · https://huggingface.co/syvai/plapre-4 · https://creativecommons.org/licenses/by/4.0/ · Original model files, Folio native runtime.",
+      "bytes": 1366020569,
+      "sha256": "fe5d587d6ebd34c743e155a3c5c474d510339fb919c9cd3a8b212eacb7e95be6"
     }
   ]
 }

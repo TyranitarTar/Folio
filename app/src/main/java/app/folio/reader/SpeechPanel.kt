@@ -41,6 +41,7 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
     val pack=app.voicePacks.forBackend(settings.backend)
     val localReady=!settings.isLocal || pack?.let { packStates[it.id]?.phase=="Ready" }==true
     val localVoices = when (settings.backend) {
+        "plapre4nano","plapre4" -> listOf(SpeechVoice("0","Freja"),SpeechVoice("1","Søren"))
         "pico", "plapre3" -> PicoEngine.voiceNames.mapIndexed { i, label -> SpeechVoice(i.toString(), label) }
         "supertonic" -> SupertonicEngine.voices.map { SpeechVoice(it.id.toString(), it.label) }
         "kokoro" -> KokoroEngine.voices.map { SpeechVoice(it.id.toString(), it.label) }
@@ -90,6 +91,11 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
         Text("Offline speech", style = MaterialTheme.typography.titleSmall)
         if (settingsOnly) Text("Choose a voice and speed. Open a book to listen.", style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("plapre4nano" to "Plapre 4 Nano", "plapre4" to "Plapre 4").forEach { (id,name) ->
+                FilterChip(selected=settings.backend==id,onClick={
+                    settings=settings.copy(backend=id);SpeechController.settings(context,settings)
+                },label={Text("$name · Dansk")})
+            }
             FilterChip(selected=settings.backend=="plapre3",onClick={
                 settings=settings.copy(backend="plapre3");SpeechController.settings(context,settings)
             },label={Text("Plapre 3 · Dansk")})
@@ -113,6 +119,7 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
         if (settings.backend == "kokoro") Text("Kokoro speaks entirely on your device after its voice pack is installed. Model loading may take a little longer on the first start.",
             style = MaterialTheme.typography.bodySmall)
         if (settings.backend == "pico") Text("Experimental Danish narration, entirely on your device. Preparing the voice can take longer on first use. Higher playback speeds may need more buffering.", style = MaterialTheme.typography.bodySmall)
+        if(settings.backend.isP4) Text(if(settings.backend=="plapre4") "Full Danish model. Prepare chapters ahead if live playback pauses." else "Freja and Søren · Danish AI narration. Test 2× playback on this device below.",style=MaterialTheme.typography.bodySmall)
         if(settings.backend=="plapre3") Text("Experimental Danish narration with a larger FP32 model. Requires 64-bit Android. Loading and generation can take longer; prepare chapter audio ahead if playback catches up.",style=MaterialTheme.typography.bodySmall)
         if (settings.backend == "supertonic") {
             Text("Supertonic speaks English and Danish offline after its voice pack is installed.", style = MaterialTheme.typography.bodySmall)
@@ -137,8 +144,8 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
                 Box {
                     TextButton(onClick={threadMenu=true}) { Text(if(settings.inferenceThreads==0) "Auto" else "${settings.inferenceThreads}") }
                     DropdownMenu(threadMenu,{threadMenu=false}) {
-                        listOf(0,1,2,4,6,8).forEach { threads -> DropdownMenuItem(text={Text(if(threads==0) "Auto (up to 4)" else "$threads")},onClick={
-                            settings=if(settings.backend=="plapre3")settings.copy(plapre3Threads=threads) else settings.copy(picoThreads=threads)
+                        listOf(0,1,2,3,4,6,8).forEach { threads -> DropdownMenuItem(text={Text(if(threads==0) "Auto (up to 4)" else "$threads")},onClick={
+                            settings=settings.withThreads(threads)
                             SpeechController.settings(context,settings);threadMenu=false
                         }) }
                     }
@@ -179,7 +186,8 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
             DropdownMenu(expanded = voiceMenu, onDismissRequest = { voiceMenu = false }) {
                 if (settings.isLocal) localVoices.forEach { voice ->
                     DropdownMenuItem(text = { Text(voice.label) }, onClick = {
-                        settings = if(settings.backend=="plapre3")settings.copy(plapre3Voice=voice.name.toInt())
+                        settings = if(settings.backend.isP4)settings.copy(p4Voice=voice.name.toInt())
+                            else if(settings.backend=="plapre3")settings.copy(plapre3Voice=voice.name.toInt())
                             else if (settings.backend == "pico") settings.copy(picoVoice = voice.name.toInt())
                             else if (settings.backend == "supertonic") settings.copy(supertonicVoice = voice.name.toInt())
                             else settings.copy(aiVoice = voice.name.toInt())

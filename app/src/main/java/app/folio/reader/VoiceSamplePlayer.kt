@@ -53,7 +53,7 @@ internal class VoiceSamplePlayer(private val context: Context) {
         mutable.value=VoiceSampleState()
     }
     private suspend fun obtain(sample: VoiceSample): File {
-        val folder=File(context.cacheDir,"voice-samples").apply { mkdirs() };val file=File(folder,sample.sha256+".m4a")
+        val folder=File(context.cacheDir,"voice-samples").apply { mkdirs() };val file=File(folder,sample.sha256+(if(sample.url.endsWith(".wav"))".wav" else ".m4a"))
         suspend fun valid()=file.isFile && file.length()==sample.bytes && (context.applicationContext as FolioApp).voicePacks.hash(file)==sample.sha256
         if(valid())return file
         currentCoroutineContext().ensureActive()

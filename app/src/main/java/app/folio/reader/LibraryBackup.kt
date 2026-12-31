@@ -171,7 +171,7 @@ class LibraryBackup(private val context: Context, private val store: LibraryStor
                 values.keys().forEach { key -> when (val value = values.get(key)) {
                     is Boolean -> edit.putBoolean(key, if (name == "speech" && key == "follow") true else value)
                     is String -> edit.putString(key, value)
-                    is Number -> if (name=="audiobook-playback" || (name == "appearance" && key == "awakeMinutes") || (name in setOf("home","audioHome") && key in setOf("columns","statusSchema")) || (name == "speech" && key in setOf("aiVoice", "supertonicVoice", "picoVoice", "picoThreads", "plapre3Voice", "plapre3Threads", "sentencePauseMillis", "paragraphPauseMillis", "passageTargetWords", "lookaheadPassages", "startBufferSeconds")) || (name == "pace" && key in setOf("focusWords", "countdown", "practiceMinutes"))) edit.putInt(key, value.toInt()) else edit.putFloat(key, value.toFloat())
+                    is Number -> if (name=="audiobook-playback" || (name == "appearance" && key == "awakeMinutes") || (name in setOf("home","audioHome") && key in setOf("columns","statusSchema")) || (name == "speech" && key in setOf("aiVoice", "supertonicVoice", "picoVoice", "picoThreads", "p4Voice", "nanoThreads", "fullThreads", "plapre3Voice", "plapre3Threads", "sentencePauseMillis", "paragraphPauseMillis", "passageTargetWords", "lookaheadPassages", "startBufferSeconds")) || (name == "pace" && key in setOf("focusWords", "countdown", "practiceMinutes"))) edit.putInt(key, value.toInt()) else edit.putFloat(key, value.toFloat())
                 } }
                 if (name == "appearance" && values.has("awake") && !values.has("awakeMode")) edit.remove("awakeMode").remove("awakeMinutes")
                 check(edit.commit()) { "Settings could not be restored." }
@@ -214,7 +214,7 @@ class LibraryBackup(private val context: Context, private val store: LibraryStor
                 val numeric = when (name) {
                     "appearance" -> key in setOf("fontSize", "lineHeight", "margins", "awakeMinutes")
                     "pace" -> key in setOf("speed", "focusWords", "countdown", "practiceMinutes")
-                    "speech" -> key in setOf("rate", "aiVoice", "supertonicVoice", "picoVoice", "picoThreads", "plapre3Voice", "plapre3Threads", "sentencePauseMillis", "paragraphPauseMillis", "passageTargetWords", "lookaheadPassages", "startBufferSeconds")
+                    "speech" -> key in setOf("rate", "aiVoice", "supertonicVoice", "picoVoice", "picoThreads", "p4Voice", "nanoThreads", "fullThreads", "plapre3Voice", "plapre3Threads", "sentencePauseMillis", "paragraphPauseMillis", "passageTargetWords", "lookaheadPassages", "startBufferSeconds")
                     "home", "audioHome" -> key in setOf("columns","statusSchema")
                     "audiobook-playback" -> key in setOf("backSeconds","forwardSeconds","rewindSeconds","afterMinutes","sleepMinutes")
                     else -> false
@@ -231,7 +231,7 @@ class LibraryBackup(private val context: Context, private val store: LibraryStor
                 if (v is String) require(v.length <= 65536)
                 if (v is Number) {
                     val number = v.toDouble(); require(number.isFinite())
-                    val range = when (key) { "rate" -> .5..3.0; "columns" -> 2.0..6.0; "aiVoice" -> 3.0..21.0; "supertonicVoice" -> 0.0..9.0; "picoVoice" -> 0.0..4.0; "picoThreads", "plapre3Threads" -> 0.0..8.0; "plapre3Voice" -> 0.0..4.0
+                    val range = when (key) { "rate" -> .5..3.0; "columns" -> 2.0..6.0; "aiVoice" -> 3.0..21.0; "supertonicVoice" -> 0.0..9.0; "picoVoice" -> 0.0..4.0; "p4Voice" -> 0.0..1.0; "nanoThreads", "fullThreads", "picoThreads", "plapre3Threads" -> 0.0..8.0; "plapre3Voice" -> 0.0..4.0
                         "statusSchema" -> 1.0..3.0; "passageTargetWords" -> 0.0..35.0; "lookaheadPassages" -> 1.0..32.0; "startBufferSeconds" -> 0.0..30.0;
                         "focusWords" -> 1.0..8.0; "countdown" -> 0.0..5.0; "practiceMinutes" -> 0.0..30.0;
                         "sentencePauseMillis", "paragraphPauseMillis" -> 0.0..5000.0; "speed" -> 1.0..1200.0; "fontSize" -> .5..3.0; "lineHeight" -> .8..3.0; "margins" -> .0..3.0; else -> .0..10000.0 }

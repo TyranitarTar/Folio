@@ -1,0 +1,7 @@
+Plapre 4 Nano and Plapre 4 — Danish AI speech by syv.ai, adapted from Kyutai Pocket TTS.
+Original weights, tokenizer and voice states under CC BY 4.0.
+https://huggingface.co/syvai/plapre-4-nano
+https://huggingface.co/syvai/plapre-4
+https://creativecommons.org/licenses/by/4.0/
+The samples are AI-generated with Folio’s native adaptation. No voice cloning.
+Folio uses a modified Kyutai Pocket TTS Rust runtime (v4.0.2, MIT), xn-ptts (7efa2697, MIT) and xn 0.2.11 (MIT) with per-width CPU pools.

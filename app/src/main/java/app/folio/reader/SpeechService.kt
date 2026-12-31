@@ -49,14 +49,21 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
     val supertonicVoice: Int = 0, val supertonicLanguage: String = "en",
     val navigationUnit: String = "sentence", val sentencePauseMillis: Int = 0, val paragraphPauseMillis: Int = 0,
     val picoVoice: Int = 0, val picoThreads: Int = 0, val plapre3Voice: Int = 0, val plapre3Threads: Int = 0,
-    val passageTargetWords: Int = 0, val lookaheadPassages: Int = 32, val startBufferSeconds: Int = 12) {
-    val isPlapre: Boolean get() = backend in setOf("pico","plapre3")
-    val inferenceThreads: Int get() = if(backend=="plapre3")plapre3Threads else picoThreads
-    val isLocal: Boolean get() = backend in setOf("kokoro", "supertonic", "pico", "plapre3")
-    val stretchesPlayback: Boolean get() = backend in setOf("supertonic", "pico", "plapre3")
-    val localVoice: Int get() = when(backend) { "plapre3" -> plapre3Voice; "supertonic" -> supertonicVoice; "pico" -> picoVoice; else -> aiVoice }
-    val localVoiceIdentity: String get() = when(backend) { "plapre3" -> "plapre3:da:$plapre3Voice"; "supertonic" -> "supertonic:$supertonicLanguage:$supertonicVoice"; "pico" -> "pico:da:$picoVoice"; else -> "kokoro:$aiVoice" }
-    val engineLabel: String get() = when(backend) { "plapre3" -> "Plapre 3"; "pico" -> "Plapre Pico"; "supertonic" -> "Supertonic 3"; "kokoro" -> "Kokoro"; else -> "Android speech" }
+    val passageTargetWords: Int = 0, val lookaheadPassages: Int = 32, val startBufferSeconds: Int = 12,
+    val p4Voice:Int=0, val nanoThreads:Int=0, val fullThreads:Int=0) {
+    val isPlapre: Boolean get() = backend in setOf("pico","plapre3","plapre4nano","plapre4")
+    val inferenceThreads: Int get() = when(backend){"plapre4nano"->nanoThreads;"plapre4"->fullThreads;"plapre3"->plapre3Threads;else->picoThreads}
+    fun withThreads(n:Int)=when(backend){
+        "plapre4nano"->copy(nanoThreads=n)
+        "plapre4"->copy(fullThreads=n)
+        "plapre3"->copy(plapre3Threads=n)
+        else->copy(picoThreads=n)
+    }
+    val isLocal: Boolean get() = backend in setOf("kokoro", "supertonic", "pico", "plapre3","plapre4nano","plapre4")
+    val stretchesPlayback: Boolean get() = backend in setOf("supertonic", "pico", "plapre3","plapre4nano","plapre4")
+    val localVoice: Int get() = when(backend) { "plapre4nano","plapre4" -> p4Voice; "plapre3" -> plapre3Voice; "supertonic" -> supertonicVoice; "pico" -> picoVoice; else -> aiVoice }
+    val localVoiceIdentity: String get() = when(backend) { "plapre4nano","plapre4" -> "$backend:da:$p4Voice"; "plapre3" -> "plapre3:da:$plapre3Voice"; "supertonic" -> "supertonic:$supertonicLanguage:$supertonicVoice"; "pico" -> "pico:da:$picoVoice"; else -> "kokoro:$aiVoice" }
+    val engineLabel: String get() = when(backend) { "plapre4nano" -> "Plapre 4 Nano"; "plapre4" -> "Plapre 4"; "plapre3" -> "Plapre 3"; "pico" -> "Plapre Pico"; "supertonic" -> "Supertonic 3"; "kokoro" -> "Kokoro"; else -> "Android speech" }
     val synthesisRate: Float get() = if (stretchesPlayback) 1f else rate
     val playbackRate: Float get() = if (stretchesPlayback) rate else 1f
     fun sameSource(other: SpeechSettings) = backend == other.backend &&
@@ -67,6 +74,7 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
         .putString("backend", backend).putInt("aiVoice", aiVoice)
         .putInt("picoVoice", picoVoice)
         .putInt("picoThreads", picoThreads.coerceIn(0,8))
+        .putInt("p4Voice",p4Voice.coerceIn(0,1)).putInt("nanoThreads",nanoThreads.coerceIn(0,8)).putInt("fullThreads",fullThreads.coerceIn(0,8))
         .putInt("plapre3Voice", plapre3Voice.coerceIn(0,4)).putInt("plapre3Threads",plapre3Threads.coerceIn(0,8))
         .putInt("supertonicVoice", supertonicVoice).putString("supertonicLanguage", supertonicLanguage)
         .putString("navigationUnit", navigationUnit).putInt("sentencePauseMillis", sentencePauseMillis.coerceIn(0,5000))
@@ -76,7 +84,7 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
     companion object {
         fun load(context: Context): SpeechSettings = context.getSharedPreferences("speech", Context.MODE_PRIVATE).let {
             SpeechSettings(it.getString("voice", "").orEmpty(), it.getFloat("rate", 1f).takeIf { value -> value.isFinite() }?.coerceIn(.5f,3f) ?: 1f,
-                it.getString("backend", "android").takeIf { value -> value in setOf("android", "kokoro", "supertonic", "pico", "plapre3") } ?: "android",
+                it.getString("backend", "android").takeIf { value -> value in setOf("android", "kokoro", "supertonic", "pico", "plapre3","plapre4nano","plapre4") } ?: "android",
                 it.getInt("aiVoice", 21).takeIf { id -> id == 21 || id == 3 } ?: 21,
                 it.getInt("supertonicVoice", 0).takeIf { id -> id in 0..9 } ?: 0,
                 it.getString("supertonicLanguage", "en").takeIf { language -> language == "en" || language == "da" } ?: "en",
@@ -84,7 +92,8 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
                 it.getInt("sentencePauseMillis", 0).coerceIn(0,5000), it.getInt("paragraphPauseMillis", 0).coerceIn(0,5000),
                 it.getInt("picoVoice", 0).takeIf { id -> id in 0..4 } ?: 0, it.getInt("picoThreads",0).coerceIn(0,8),
                 it.getInt("plapre3Voice",0).coerceIn(0,4),it.getInt("plapre3Threads",0).coerceIn(0,8),
-                it.getInt("passageTargetWords",0).coerceIn(0,35),it.getInt("lookaheadPassages",32).coerceIn(1,32),it.getInt("startBufferSeconds",12).coerceIn(0,30))
+                it.getInt("passageTargetWords",0).coerceIn(0,35),it.getInt("lookaheadPassages",32).coerceIn(1,32),it.getInt("startBufferSeconds",12).coerceIn(0,30),
+                it.getInt("p4Voice",0).coerceIn(0,1),it.getInt("nanoThreads",0).coerceIn(0,8),it.getInt("fullThreads",0).coerceIn(0,8))
         }
     }
 }
@@ -153,7 +162,7 @@ object SpeechController {
             .putExtra("voice", settings.voice).putExtra("rate", settings.rate).putExtra("aiVoice", settings.aiVoice)
             .putExtra("picoVoice", settings.picoVoice)
             .putExtra("picoThreads", settings.picoThreads)
-            .putExtra("plapre3Voice",settings.plapre3Voice).putExtra("plapre3Threads",settings.plapre3Threads)
+            .putExtra("p4Voice",settings.p4Voice).putExtra("plapre3Voice",settings.plapre3Voice).putExtra("plapre3Threads",settings.plapre3Threads)
             .putExtra("supertonicVoice", settings.supertonicVoice).putExtra("language", settings.supertonicLanguage)
             .putExtra("request", requests.incrementAndGet())
         runCatching { ContextCompat.startForegroundService(context,request) }.onFailure {
@@ -316,7 +325,7 @@ class SpeechService : Service() {
                 val selected = settings.copy(backend = intent.getStringExtra("backend") ?: "android", voice = intent.getStringExtra("voice").orEmpty(),
                     rate = intent.getFloatExtra("rate",1f).takeIf { it.isFinite() }?.coerceIn(.5f,3f) ?: 1f,
                     aiVoice = intent.getIntExtra("aiVoice",21), picoVoice = intent.getIntExtra("picoVoice",0).coerceIn(0,4), picoThreads = intent.getIntExtra("picoThreads",settings.picoThreads).coerceIn(0,8), supertonicVoice = intent.getIntExtra("supertonicVoice",0),
-                    plapre3Voice=intent.getIntExtra("plapre3Voice",0).coerceIn(0,4),plapre3Threads=intent.getIntExtra("plapre3Threads",settings.plapre3Threads).coerceIn(0,8),
+                    p4Voice=intent.getIntExtra("p4Voice",0).coerceIn(0,1),plapre3Voice=intent.getIntExtra("plapre3Voice",0).coerceIn(0,4),plapre3Threads=intent.getIntExtra("plapre3Threads",settings.plapre3Threads).coerceIn(0,8),
                     supertonicLanguage = intent.getStringExtra("language") ?: "en")
                 preview(selected, intent.getLongExtra("request",0))
             }
@@ -601,7 +610,7 @@ class SpeechService : Service() {
 
     private fun localEngine(selected: SpeechSettings): LocalSpeechEngine {
         val wantedThreads=if(selected.inferenceThreads==0) Runtime.getRuntime().availableProcessors().coerceIn(1,4) else selected.inferenceThreads
-        aiEngine?.takeIf { it.backend == selected.backend && (it !is PicoEngine || it.inferenceThreads == wantedThreads) }?.let { return it }
+        aiEngine?.takeIf { it.backend == selected.backend && (it !is PicoEngine || it.inferenceThreads == wantedThreads) && (it !is P4Engine || it.threads==wantedThreads) }?.let { return it }
         // Release is queued before the new engine initializes on the same native worker.
         aiEngine?.close()
         return createLocalSpeechEngine(applicationContext, selected.backend, selected.inferenceThreads,onPreparation={message->scope.launch {
@@ -766,7 +775,7 @@ class SpeechService : Service() {
         val start=cursor ?: return
         pause();idleRelease?.cancel();idleRelease=null
         val selected=SpeechSettings.load(this)
-        if(!selected.isPlapre) { fail("Choose Plapre Pico or Plapre 3 before preparing chapter audio.");return }
+        if(!selected.isPlapre) { fail("Choose a Plapre voice before preparing chapter audio.");return }
         if(PicoBenchmarks.state.value.running) { fail("Finish or cancel the voice benchmark first.");return }
         settings=selected
         val ticket=++preparationRevision
