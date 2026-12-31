@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 use xn::{BackendQ, Tensor, WithDTypeF};
 
@@ -118,7 +118,7 @@ pub struct TtsModel<Q: CpuBackend> {
     tokenizer: Arc<Tokenizer>,
     text_options: TextOptions,
     has_voice_cloning: bool,
-    rng: Mutex<NoiseRng>,
+    noise: (f32, Option<f32>),
     num_layers: usize,
     num_kv_heads: usize,
     head_dim: usize,
@@ -206,7 +206,7 @@ impl<Q: CpuBackend> TtsModel<Q> {
             num_kv_heads: transformer.num_kv_heads(),
             head_dim: transformer.head_dim(),
             text_options: TextOptions::from_config(&config),
-            rng: Mutex::new(NoiseRng::new(temperature, options.noise_clamp)?),
+            noise: (temperature, options.noise_clamp),
             config,
             origin,
             model,
@@ -347,7 +347,13 @@ impl<Q: CpuBackend> TtsModel<Q> {
         let sample_rate = self.sample_rate();
         let (latent_tx, latent_rx) = std::sync::mpsc::channel::<Option<Tensor<Q::T, Q::B>>>();
         let (generated, decoded) = std::thread::scope(|s| {
-            let decoder = s.spawn(move || self.decode_worker(latent_rx, on_chunk));
+            let width=xn::get_num_threads();
+            let lane=LANE.get();
+            let decoder = s.spawn(move || {
+                xn::threadpool::set_lane(lane);
+                xn::set_num_threads(width);
+                self.decode_worker(latent_rx, on_chunk)
+            });
             let generated = self.autoregressive_generation(
                 &mut state,
                 max_gen_len,
@@ -388,6 +394,7 @@ impl<Q: CpuBackend> TtsModel<Q> {
             self.model.prompt_no_voice(&mut u)?;
             Some(u)
         } else {None};
+        let mut rng = NoiseRng::new(self.noise.0,self.noise.1)?;
         let mut eos_step = None;
         let mut step_times = Vec::new();
         let mut reached_max_len = true;
@@ -402,10 +409,10 @@ impl<Q: CpuBackend> TtsModel<Q> {
                 Some(latent) => StepInput::Latent(latent),
             };
             let (latent, is_eos) = {
-                let mut rng = self.rng.lock().unwrap_or_else(|e| e.into_inner());
+                
                 if let Some(u) = &mut unguided {
-                    self.model.generate_step_cfg(state,u,2.0,input,&mut *rng)?
-                } else {self.model.generate_step(state, input, &mut *rng)?}
+                    self.model.generate_step_cfg(state,u,2.0,input,&mut rng)?
+                } else {self.model.generate_step(state, input, &mut rng)?}
             };
             if is_eos && eos_step.is_none() && generation_step >= MIN_FRAMES_BEFORE_EOS {
                 eos_step = Some(generation_step);
@@ -498,3 +505,5 @@ pub fn is_safetensors_source(source: &str) -> bool {
 }
 
 
+
+thread_local! { pub static LANE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }

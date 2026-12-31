@@ -8,14 +8,15 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 internal val String.isP4 get() = this == "plapre4nano" || this == "plapre4"
 internal object P4Native {
     init { System.loadLibrary("folio_p4") }
     external fun open(folder:String, nano:Boolean, threads:Int):Long
-    external fun generate(id:Long, voice:Int, text:String):FloatArray
-    external fun stop(id:Long, stopped:Boolean)
+    external fun generate(id:Long, voice:Int, text:String,lane:Int,width:Int):FloatArray
+    external fun stop(id:Long, stopped:Boolean,lane:Int)
     external fun close(id:Long)
 }
 
@@ -23,13 +24,33 @@ internal class P4Engine(context: Context, override val backend:String, requested
                        private val progress:(String)->Unit = {}):LocalSpeechEngine {
     val threads=if(requested==0) Runtime.getRuntime().availableProcessors().coerceIn(1,4) else requested.also{require(it in 1..8)}
     private val app=context.applicationContext
+    private val preparation=kotlinx.coroutines.sync.Mutex()
+    private val nextLane=java.util.concurrent.atomic.AtomicInteger()
+    private val memory=app.getSystemService(android.app.ActivityManager::class.java)
+    private val constrained=java.util.concurrent.atomic.AtomicBoolean()
+    private fun allowed(request:Int):Int {
+        if(request<=1 || backend!="plapre4" || constrained.get())return 1
+        val info=android.app.ActivityManager.MemoryInfo()
+        memory.getMemoryInfo(info)
+        if(info.lowMemory || info.availMem<info.threshold+320L*1024*1024 ||
+            (android.os.Build.VERSION.SDK_INT>=29 && app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus>=3)){
+            constrained.set(true)
+            return 1
+        }
+        return request
+    }
+    val limited get()=constrained.get()
+    companion object {
+        private val lanes=List(4){i->java.util.concurrent.Executors.newSingleThreadExecutor{r->Thread(r,"Folio Danish "+i).apply{isDaemon=true}}}
+    }
     private val pack=VoicePackCatalog.load(app).single { it.backend==backend && backend.isP4 }
     private val closed=AtomicBoolean()
     private val generation=AtomicLong()
     private var lease:java.io.Closeable?=null
     @Volatile private var handle=0L
     override val prepared get()=handle!=0L && !closed.get()
-    override suspend fun prepare(){
+    override suspend fun prepare()=preparation.withLock { prepareOnce() }
+    private suspend fun prepareOnce(){
         if(prepared)return
         check(android.os.Process.is64Bit()){"Plapre 4 needs a 64-bit Android device."}
         synchronized(this) {
@@ -47,15 +68,28 @@ internal class P4Engine(context: Context, override val backend:String, requested
             }
         }
     }
-    private suspend fun <T> worker(block:()->T):T=suspendCancellableCoroutine { c ->
-        c.invokeOnCancellation { cancelGeneration() }
-        LocalVoiceWorker.executor.execute {
+    private suspend fun <T> worker(lane:Int=-1,block:()->T):T=suspendCancellableCoroutine { c ->
+        val active=AtomicBoolean(false)
+        c.invokeOnCancellation {
+            if(lane<0)cancelGeneration()
+            else synchronized(active) {
+                if(active.get() && handle!=0L)P4Native.stop(handle,true,lane)
+            }
+        }
+        val executor=if(lane<0)LocalVoiceWorker.executor else lanes[lane]
+        executor.execute {
             if(!c.isActive)return@execute
             try {
-                check(!closed.get())
+                synchronized(active) {
+                    if(!c.isActive)return@execute
+                    check(!closed.get())
+                    if(lane>=0)P4Native.stop(handle,false,lane)
+                    active.set(true)
+                }
                 val result=block()
                 if(c.isActive)c.resume(result)
             }catch(t:Throwable){if(c.isActive)c.resumeWithException(t)}
+            finally{synchronized(active){active.set(false)}}
         }
     }
     override suspend fun generate(text:String,settings:SpeechSettings):AiAudioClip {
@@ -64,11 +98,11 @@ internal class P4Engine(context: Context, override val backend:String, requested
         val token=generation.get()
         prepare()
         currentCoroutineContext().ensureActive()
-        return worker {
-            P4Native.stop(handle,false)
+        val lane=Math.floorMod(nextLane.getAndIncrement(),allowed(settings.workers))
+        return worker(lane) {
             if(token!=generation.get())throw CancellationException()
             val started=System.nanoTime()
-            val raw=try{P4Native.generate(handle,settings.localVoice,DanishP4.normalize(text))}
+            val raw=try{P4Native.generate(handle,settings.localVoice,DanishP4.normalize(text),lane,settings.inferenceThreads.takeIf{it in 1..8}?:threads)}
                 catch(e:Exception){if(token!=generation.get())throw CancellationException() else throw e}
             if(token!=generation.get())throw CancellationException()
             SpeechPcm.validate(raw,24000,normalize=false)
@@ -79,12 +113,15 @@ internal class P4Engine(context: Context, override val backend:String, requested
     }
     override fun cancelGeneration(){
         generation.incrementAndGet()
-        handle.takeIf{it!=0L}?.let{P4Native.stop(it,true)}
+        handle.takeIf{it!=0L}?.let{id->repeat(4){P4Native.stop(id,true,it)}}
     }
     override fun close(){
         if(!closed.compareAndSet(false,true))return
         cancelGeneration()
         LocalVoiceWorker.executor.execute {
+            val barrier=java.util.concurrent.CountDownLatch(lanes.size)
+            lanes.forEach{it.execute{barrier.countDown()}}
+            barrier.await()
             try{val id=handle;handle=0L;if(id!=0L)P4Native.close(id)}
             finally{synchronized(this){lease?.close();lease=null}}
         }

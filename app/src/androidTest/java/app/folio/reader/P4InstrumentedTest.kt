@@ -33,6 +33,17 @@ class P4InstrumentedTest {
                 val clip=engine.generate("Hun læser videre.",settings.copy(p4Voice=voice))
                 assertEquals(24000,clip.sampleRate)
                 assertTrue(clip.samples.size in 6000..240000)
+                if(id=="plapre4" && threads==2) {
+                    val results=coroutineScope{listOf("Nu er det morgen.","Han går hjem igen.","Her er min bog.","God aften.").map{line->async{engine.generate(line,settings.copy(fullWorkers=4,fullThreads=2))}}.awaitAll()}
+                    assertEquals(4,results.map{it.digest}.distinct().size)
+                    assertTrue(results.all{it.samples.size>6000})
+                    android.util.Log.i("P4Test","Four passages finished, limited="+(engine as P4Engine).limited)
+                }
+                if(id=="plapre4nano" && threads==2) {
+                    val short=engine.generate("Hun læser videre.",settings.copy(nanoThreads=1))
+                    val fast=engine.generate("Hun læser videre.",settings.copy(nanoThreads=4))
+                    assertTrue(short.samples.size>6000 && fast.samples.size>6000)
+                }
                 seen.add(clip.digest!!)
                 android.util.Log.i("P4Test","$id $threads threads: "+clip.samples.size+" frames")
                 val job=launch { engine.generate("Solen går ned over havet, mens hun sidder og læser sin bog.",settings) }
@@ -42,5 +53,12 @@ class P4InstrumentedTest {
             }finally{engine.close()}
         }
         assertEquals(2,seen.size)
+        if(id=="plapre4nano" && InstrumentationRegistry.getArguments().getString("live")=="yes") {
+            val report=PicoBenchmarks.run(app,counts=listOf(1,2),rounds=1,groups=false,backend=id,preload=4,playbackRate=2f,audible=true,startupSeconds=2)
+            val actual=report.getJSONObject("livePlayback")
+            assertEquals(12,actual.getInt("playedCount"))
+            assertTrue(actual.getDouble("deliveredWpm")>0)
+            android.util.Log.i("P4Test","Live WPM="+actual.getDouble("deliveredWpm")+" waits="+actual.getInt("queueWaits"))
+        }
     }
 }

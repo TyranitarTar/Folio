@@ -50,7 +50,10 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
     val navigationUnit: String = "sentence", val sentencePauseMillis: Int = 0, val paragraphPauseMillis: Int = 0,
     val picoVoice: Int = 0, val picoThreads: Int = 0, val plapre3Voice: Int = 0, val plapre3Threads: Int = 0,
     val passageTargetWords: Int = 0, val lookaheadPassages: Int = 32, val startBufferSeconds: Int = 12,
-    val p4Voice:Int=0, val nanoThreads:Int=0, val fullThreads:Int=0) {
+    val p4Voice:Int=0, val nanoThreads:Int=0, val fullThreads:Int=0,
+    val fullWorkers:Int=1, val p4Sentence:Int=200, val p4Paragraph:Int=450, val p4Chapter:Int=1250,
+    val bufferProfile:Int=0) {
+    val workers:Int get()=if(backend=="plapre4")fullWorkers.coerceIn(1,minOf(4,8/(inferenceThreads.takeIf{it>0}?:4))) else 1
     val isPlapre: Boolean get() = backend in setOf("pico","plapre3","plapre4nano","plapre4")
     val inferenceThreads: Int get() = when(backend){"plapre4nano"->nanoThreads;"plapre4"->fullThreads;"plapre3"->plapre3Threads;else->picoThreads}
     fun withThreads(n:Int)=when(backend){
@@ -74,6 +77,7 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
         .putString("backend", backend).putInt("aiVoice", aiVoice)
         .putInt("picoVoice", picoVoice)
         .putInt("picoThreads", picoThreads.coerceIn(0,8))
+        .putInt("fullWorkers",fullWorkers).putInt("p4Sentence",p4Sentence).putInt("p4Paragraph",p4Paragraph).putInt("p4Chapter",p4Chapter).putInt("bufferProfile",bufferProfile)
         .putInt("p4Voice",p4Voice.coerceIn(0,1)).putInt("nanoThreads",nanoThreads.coerceIn(0,8)).putInt("fullThreads",fullThreads.coerceIn(0,8))
         .putInt("plapre3Voice", plapre3Voice.coerceIn(0,4)).putInt("plapre3Threads",plapre3Threads.coerceIn(0,8))
         .putInt("supertonicVoice", supertonicVoice).putString("supertonicLanguage", supertonicLanguage)
@@ -93,7 +97,11 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
                 it.getInt("picoVoice", 0).takeIf { id -> id in 0..4 } ?: 0, it.getInt("picoThreads",0).coerceIn(0,8),
                 it.getInt("plapre3Voice",0).coerceIn(0,4),it.getInt("plapre3Threads",0).coerceIn(0,8),
                 it.getInt("passageTargetWords",0).coerceIn(0,35),it.getInt("lookaheadPassages",32).coerceIn(1,32),it.getInt("startBufferSeconds",12).coerceIn(0,30),
-                it.getInt("p4Voice",0).coerceIn(0,1),it.getInt("nanoThreads",0).coerceIn(0,8),it.getInt("fullThreads",0).coerceIn(0,8))
+                it.getInt("p4Voice",0).coerceIn(0,1),it.getInt("nanoThreads",0).coerceIn(0,8),it.getInt("fullThreads",0).coerceIn(0,8),
+                it.getInt("fullWorkers",1).coerceIn(1,4),
+                it.getInt("p4Sentence",it.getInt("sentencePauseMillis",0).takeIf{v->v>0}?:200).coerceIn(0,5000),
+                it.getInt("p4Paragraph",it.getInt("paragraphPauseMillis",0).takeIf{v->v>0}?:450).coerceIn(0,5000),
+                it.getInt("p4Chapter",1250).coerceIn(0,5000),it.getInt("bufferProfile",0).coerceIn(0,4))
         }
     }
 }
@@ -205,7 +213,15 @@ class SpeechService : Service() {
     @Volatile private var destroyed = false
     private var persistenceFailed = false
     private var checkpointSession: OrderedSpeechWriter.Session? = null
-    private val pcmBudget = SpeechPcmBudget()
+    private val baseBudget=SpeechPcmBudget()
+    private val parallelBudget=SpeechPcmBudget(maxBytes=128L*1024*1024,maxSeconds=990.0)
+    private val pcmBudget get()=if(settings.backend.isP4)parallelBudget else baseBudget
+    private var measuredThroughput=0.0
+    private fun recordSpeed(clip:AiAudioClip) {
+        if(clip.synthesisMillis<=0)return
+        val speed=clip.samples.size*1000.0/clip.sampleRate/clip.synthesisMillis
+        measuredThroughput=if(measuredThroughput<=0)speed else 0.75*measuredThroughput+0.25*speed
+    }
     private var idleRelease: Job? = null
     private val gate = SpeechCallbackGate()
     private var loading: Job? = null
@@ -237,7 +253,7 @@ class SpeechService : Service() {
     private var aiClip: AiAudioClip? = null
     private var aiPlaybackId: String? = null
     private var lastAiCheckpoint = 0L
-    private data class PendingPassage(val cursor: ReadingCursor, val key: String, val audio: Deferred<Result<AiAudioClip>>, val owner: Any)
+    private data class PendingPassage(val cursor: ReadingCursor, val key: String, val audio: Deferred<Result<AiAudioClip>>, val owner: Any,val reserved:CompletableDeferred<Unit>, var duration:Double=0.0)
     private val ahead = ArrayDeque<PendingPassage>()
     private var needsAudioBuffer = true
     private var naturalContinuation = false
@@ -306,7 +322,7 @@ class SpeechService : Service() {
                 val locator = intent.getStringExtra("from")?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
                 if (book != null) startBook(book, locator, acceptedRequest = intent.getLongExtra("request",0)) else stopSelf()
             }
-            PAUSE -> pause()
+            PAUSE -> pause(keepAhead=true)
             RESUME -> { startForeground(NOTIFICATION,notification()); scope.launch { resume() } }
             PREVIOUS -> navigate(-1, settings.navigationUnit)
             NEXT -> navigate(1, settings.navigationUnit)
@@ -539,7 +555,7 @@ class SpeechService : Service() {
     }
     private fun clearAiAudio(stopOutput: Boolean = true) {
         if (stopOutput) { aiPlayer?.stop(); naturalContinuation = false }
-        pcmBudget.clearActive()
+        baseBudget.clearActive();parallelBudget.clearActive()
         aiStore.unpin()
         aiClip = null; aiPlaybackId = null; aiKey = null; aiPoint = null; aiOffset = 0
         SpeechController.mutable.value = state().copy(audioSample = 0, audioTotal = 0)
@@ -633,6 +649,7 @@ class SpeechService : Service() {
             preparation = "Buffering audio…", preparationStage = "buffering", backend = selected.backend)
         publishPlayback()
         aiJob = scope.launch {
+            val pcmBudget=this@SpeechService.pcmBudget
             var reservation: Any? = null
             var activated = false
             try {
@@ -645,7 +662,7 @@ class SpeechService : Service() {
                 reservation = owner
                 if (upcoming == null) pcmBudget.acquire(owner)
                 val cached = upcoming?.audio?.await()?.getOrThrow() ?: withContext(Dispatchers.IO) { aiStore.loadClip(key) }
-                val clip = cached ?: run {
+                val rawClip = cached ?: run {
                     val engine = localEngine(selected)
                     if(!engine.prepared) SpeechController.mutable.value = state().copy(preparation = "Loading ${selected.engineLabel}…", preparationStage="loading")
                     engine.prepare()
@@ -653,15 +670,17 @@ class SpeechService : Service() {
                     SpeechController.mutable.value = state().copy(preparation = "Preparing speech…", preparationStage="speech")
                     publishPlayback()
                     engine.generate(message, selected).also { generated ->
+                        recordSpeed(generated)
                         withContext(Dispatchers.IO) { aiStore.saveClip(key, generated) }
                     }
                 }
                 if (!gate.accepts(id) || !playRequested) return@launch
+                val clip=if(upcoming!=null)rawClip else NarrationPacing.after(rawClip,text!!,position,currentWords.size,selected)
                 val changedAudio = offset > 0 && (savedPoint?.audioDigest?.let { it != clip.digest } ?: (cached == null))
                 aiOffset = if (changedAudio) 0 else offset.coerceIn(0, clip.samples.size)
                 if (changedAudio) SpeechController.mutable.value = state().copy(recoveryNote =
                     "The saved audio was rebuilt. This passage is repeated so no words are skipped.")
-                withContext(Dispatchers.IO) { aiStore.ensurePinned(key, clip) { gate.accepts(id) } }
+                withContext(Dispatchers.IO) { aiStore.ensurePinned(key, rawClip) { gate.accepts(id) } }
                 if (!gate.accepts(id) || !playRequested) return@launch
                 pcmBudget.activate(clip, aiOffset, owner); activated = true
                 aiClip = clip
@@ -694,41 +713,57 @@ class SpeechService : Service() {
         val book = text ?: return
         val here = cursor ?: return
         val selected = settings
+        val pcmBudget=this.pcmBudget
         var previous = ahead.lastOrNull()
         var last = previous?.let { pending ->
             val words = passageWords(pending.cursor, true)
             book.cursor(pending.cursor.sectionIndex, pending.cursor.wordIndex + words.lastIndex)
         } ?: book.cursor(here.sectionIndex, currentStartWord + currentWords.lastIndex) ?: return
         while (ahead.size < settings.lookaheadPassages.coerceIn(1,MAX_BUFFER_PASSAGES)) {
+            if(selected.backend.isP4 && (ahead.count{it.duration==0.0}>=selected.workers ||
+                ahead.sumOf{it.duration}>=NarrationPacing.reserve(selected)*selected.rate)) break
             val next = book.next(last) ?: break
             if (sleepTimer.chapter != null && SpeechNavigation.chapterIndex(book,next) != sleepTimer.chapter) break
             val words = passageWords(next, true)
             val message = words.joinToString(" ") { it.text }
             if (message.isBlank()) break
             val key = selected.audioKey(message)
-            val predecessor = previous?.audio
+            val predecessor = if(selected.backend.isP4)null else previous?.audio
+            val priorReservation=previous?.reserved
+            val reserved=CompletableDeferred<Unit>()
             val owner = Any()
             val prepared = scope.async {
                 var completed = false
                 try {
                     // Reserve worst-case bytes/time before cache loading or non-preemptible native synthesis.
                     predecessor?.await()?.getOrThrow()
+                    priorReservation?.await()
                     pcmBudget.acquire(owner)
-                    val clip = withContext(Dispatchers.IO) { aiStore.loadClip(key) } ?: run {
+                    reserved.complete(Unit)
+                    val raw = withContext(Dispatchers.IO) { aiStore.loadClip(key) } ?: run {
                         val engine = localEngine(selected)
                         engine.generate(message, selected).also { generated ->
+                        recordSpeed(generated)
                             withContext(Dispatchers.IO) { aiStore.saveClip(key, generated) }
                         }
                     }
+                    val clip=NarrationPacing.after(raw,book,next,words.size,selected)
                     pcmBudget.commit(owner, clip.samples.size.toLong() * 4, clip.samples.size.toDouble() / clip.sampleRate)
                     completed = true
                     Result.success(clip)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (error: Throwable) { Result.failure(error) }
-                finally { if (!completed) pcmBudget.release(owner) }
+                finally { reserved.complete(Unit); if (!completed) pcmBudget.release(owner) }
             }
-            previous = PendingPassage(next, key, prepared, owner).also { ahead.addLast(it) }
-            prepared.invokeOnCompletion { error -> if (error == null) scope.launch { queuePreparedAudio() } }
+            val pending=PendingPassage(next, key, prepared, owner,reserved)
+            previous=pending
+            ahead.addLast(pending)
+            prepared.invokeOnCompletion { error -> if (error == null) scope.launch {
+                val clip=prepared.await().getOrNull()
+                pending.duration=if(clip==null)0.0 else clip.samples.size.toDouble()/clip.sampleRate
+                queuePreparedAudio()
+                if(selected.backend.isP4 && ahead.contains(pending) && clip!=null)fillAudioBuffer()
+            } }
             last = book.cursor(next.sectionIndex, next.wordIndex + words.lastIndex) ?: break
         }
     }
@@ -750,7 +785,7 @@ class SpeechService : Service() {
         }
     }
     private fun cancelAudioBuffer() {
-        ahead.forEach { it.audio.cancel(); pcmBudget.release(it.owner) }; ahead.clear()
+        ahead.forEach { it.audio.cancel(); baseBudget.release(it.owner);parallelBudget.release(it.owner) }; ahead.clear()
         needsAudioBuffer = true
     }
     private suspend fun warmAudioBuffer(clip: AiAudioClip, offset: Int, ticket: String): Boolean {
@@ -760,10 +795,16 @@ class SpeechService : Service() {
             publishPlayback()
             var seconds = (clip.samples.size - offset).toDouble() / clip.sampleRate
             // Pay preparation once, ahead of playback, rather than after each short line.
-            for (pending in ahead.toList()) {
-                if (seconds / settings.playbackRate >= settings.startBufferSeconds) break
+            val target=NarrationPacing.startup(settings,measuredThroughput)
+            var slot=0
+            while(seconds/settings.playbackRate<target) {
+                val pending=ahead.elementAtOrNull(slot++)?:break
                 val prepared = pending.audio.await().getOrThrow()
                 seconds += prepared.samples.size.toDouble() / prepared.sampleRate
+                if(settings.backend.isP4) {
+                    pending.duration=prepared.samples.size.toDouble()/prepared.sampleRate
+                    fillAudioBuffer()
+                }
             }
             if (!gate.accepts(ticket) || !playRequested) return false
             needsAudioBuffer = false
@@ -819,7 +860,7 @@ class SpeechService : Service() {
             }
         }
     }
-    private fun pause() {
+    private fun pause(keepAhead:Boolean=false) {
         (application as FolioApp).cafeReading.stopSpeech()
         preparationRevision++;preparationJob?.cancel();preparationJob=null
         cancelPreview()
@@ -835,9 +876,10 @@ class SpeechService : Service() {
             rememberAi(mandatory = true)
         } else rememberCursor(mandatory = true)
         gate.invalidate()
-        cancelAudioBuffer()
+        val retain=keepAhead && settings.backend.isP4 && aiClip!=null && aiPlaybackId!=null && ahead.isNotEmpty() && aiPlayer?.state?.value?.utteranceId==aiPlaybackId
+        if(!retain)cancelAudioBuffer()
         aiJob?.cancel(); aiJob = null
-        aiEngine?.cancelGeneration()
+        if(!retain)aiEngine?.cancelGeneration()
         tts?.stop()
         if (wakeLock.isHeld) wakeLock.release()
         if (focusHeld) { audio.abandonAudioFocusRequest(focus); focusHeld = false }
@@ -847,10 +889,11 @@ class SpeechService : Service() {
         idleRelease = scope.launch {
             delay(60_000)
             if (!playRequested) {
+                cancelAudioBuffer()
                 aiPlayer?.close(); aiPlayer = null
                 aiEngine?.close(); aiEngine = null
                 aiClip = null; aiPlaybackId = null
-                pcmBudget.clearActive(); aiStore.unpin()
+                baseBudget.clearActive();parallelBudget.clearActive(); aiStore.unpin()
             }
         }
     }
@@ -893,6 +936,7 @@ class SpeechService : Service() {
         val changed=SpeechSettings.load(this)
         val old=settings
         if (old.stretchesPlayback && changed.sameSource(old) &&
+            changed.workers==old.workers && changed.p4Sentence==old.p4Sentence && changed.p4Paragraph==old.p4Paragraph && changed.p4Chapter==old.p4Chapter &&
             changed.sentencePauseMillis==old.sentencePauseMillis && changed.paragraphPauseMillis==old.paragraphPauseMillis) {
             if (aiPlayer?.setPlaybackRate(changed.playbackRate)==false) { settings=old;old.save(this);fail("This audio output cannot preserve pitch at ${changed.rate}×. Your previous speed is kept.");return }
             settings=changed
@@ -904,6 +948,7 @@ class SpeechService : Service() {
         pause(); settings=changed
         if (!changed.sameSource(old)) {
             clearAiAudio(); forgetAudio()
+            measuredThroughput=0.0
             if (aiEngine?.backend!=changed.backend) { aiEngine?.close(); aiEngine=null }
         }
         SpeechController.mutable.value=state().copy(backend=changed.backend,playbackRate=changed.rate,error=null)
@@ -961,6 +1006,7 @@ class SpeechService : Service() {
             preparation=if(selected.isLocal) "Buffering audio…" else "Preparing voice preview…",preparationStage=if(selected.isLocal) "buffering" else "speech",requestId=request)
         publishPlayback()
         previewJob=scope.launch {
+            val pcmBudget=this@SpeechService.pcmBudget
             val owner=Any(); previewOwner=owner
             try {
                 check(stopRecordedPlayback()) { "The recording could not stop. Stop it in Audiobooks first." }
@@ -1059,7 +1105,7 @@ class SpeechService : Service() {
         idleRelease?.cancel(); sleepJob?.cancel(); transitionJob?.cancel(); cancelPreview()
         tts?.stop(); tts?.shutdown()
         aiPlayer?.close(); aiEngine?.close()
-        aiClip = null; pcmBudget.clearActive(); aiStore.unpin()
+        aiClip = null; baseBudget.clearActive();parallelBudget.clearActive(); aiStore.unpin()
         if (wakeLock.isHeld) wakeLock.release()
         if (focusHeld) audio.abandonAudioFocusRequest(focus)
         runCatching { unregisterReceiver(noisy) }

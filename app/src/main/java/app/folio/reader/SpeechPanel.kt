@@ -119,7 +119,7 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
         if (settings.backend == "kokoro") Text("Kokoro speaks entirely on your device after its voice pack is installed. Model loading may take a little longer on the first start.",
             style = MaterialTheme.typography.bodySmall)
         if (settings.backend == "pico") Text("Experimental Danish narration, entirely on your device. Preparing the voice can take longer on first use. Higher playback speeds may need more buffering.", style = MaterialTheme.typography.bodySmall)
-        if(settings.backend.isP4) Text(if(settings.backend=="plapre4") "Full Danish model. Prepare chapters ahead if live playback pauses." else "Freja and Søren · Danish AI narration. Test 2× playback on this device below.",style=MaterialTheme.typography.bodySmall)
+        if(settings.backend.isP4) Text(if(settings.backend=="plapre4") "Full Danish model. Prepare chapters ahead if live playback pauses." else "Freja and Søren · Danish AI narration. Test sustained words per minute below.",style=MaterialTheme.typography.bodySmall)
         if(settings.backend=="plapre3") Text("Experimental Danish narration with a larger FP32 model. Requires 64-bit Android. Loading and generation can take longer; prepare chapter audio ahead if playback catches up.",style=MaterialTheme.typography.bodySmall)
         if (settings.backend == "supertonic") {
             Text("Supertonic speaks English and Danish offline after its voice pack is installed.", style = MaterialTheme.typography.bodySmall)
@@ -138,6 +138,37 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
         if(settings.isPlapre) {
             var advanced by remember { mutableStateOf(false) }
             TextButton(onClick={advanced=!advanced}) { Text(if(advanced) "Hide advanced settings" else "Advanced settings") }
+            if(settings.backend.isP4) {
+                val selectedBackend=settings.backend
+                val prefs=context.getSharedPreferences("p4-performance",android.content.Context.MODE_PRIVATE)
+                val fast=prefs.getInt("$selectedBackend-fast",0)
+                val low=prefs.getInt("$selectedBackend-low",0)
+                Text("CPU presets",style=MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    listOf("Automatic" to prefs.getInt("$selectedBackend-auto",fast),"Battery saver" to (if(low>0)low else 12),"Performance" to fast).forEach{(label,code)->
+                        OutlinedButton(enabled=label!="Performance" || fast>0,onClick={
+                            settings=settings.withThreads(code%10).let{if(selectedBackend=="plapre4")it.copy(fullWorkers=maxOf(1,code/10)) else it}
+                            SpeechController.settings(context,settings)
+                        }){Text(label)}
+                    }
+                }
+                Text(if(fast==0)"Run a comparison to unlock measured settings. Automatic starts with one worker." else "Automatic favors fewer threads with playback headroom. Performance uses the fastest measured setting.",style=MaterialTheme.typography.bodySmall)
+                val profiles=listOf("Auto","Fast start","Balanced","Extended","Custom")
+                ChoiceRow("Buffer",profiles,profiles[settings.bufferProfile]) { name->
+                    settings=settings.copy(bufferProfile=profiles.indexOf(name))
+                    SpeechController.settings(context,settings)
+                }
+                if(settings.backend.isP4) {
+                    Text("${settings.workers} worker(s) · ${settings.inferenceThreads.takeIf{it>0}?.toString()?:"Auto"} threads each")
+                    if(settings.backend=="plapre4" && advanced && !state.playing && !state.preparing) {
+                        ChoiceRow("Workers · up to 8 threads total",listOf("1","2","3","4"),"${settings.workers}") {
+                            val n=it.toInt()
+                            settings=settings.copy(fullWorkers=n,fullThreads=minOf(settings.fullThreads.takeIf{t->t>0}?:4,8/n))
+                            SpeechController.settings(context,settings)
+                        }
+                    }
+                }
+            }
             if(advanced) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text("CPU threads",Modifier.weight(1f))
                 var threadMenu by remember { mutableStateOf(false) }
@@ -145,7 +176,7 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
                     TextButton(onClick={threadMenu=true}) { Text(if(settings.inferenceThreads==0) "Auto" else "${settings.inferenceThreads}") }
                     DropdownMenu(threadMenu,{threadMenu=false}) {
                         listOf(0,1,2,3,4,6,8).forEach { threads -> DropdownMenuItem(text={Text(if(threads==0) "Auto (up to 4)" else "$threads")},onClick={
-                            settings=settings.withThreads(threads)
+                            settings=settings.withThreads(threads).let{if(it.backend=="plapre4")it.copy(fullWorkers=it.workers) else it}
                             SpeechController.settings(context,settings);threadMenu=false
                         }) }
                     }
@@ -160,7 +191,7 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
                     ChoiceRow("Lookahead passages",SpeechBufferConfiguration.lookahead,"${settings.lookaheadPassages}") {
                         settings=settings.copy(lookaheadPassages=it.toInt());SpeechController.settings(context,settings)
                     }
-                    ChoiceRow("Startup buffer (seconds)",SpeechBufferConfiguration.startup,"${settings.startBufferSeconds}") {
+                    if(!settings.backend.isP4 || settings.bufferProfile==4)ChoiceRow("Startup buffer (seconds)",SpeechBufferConfiguration.startup,"${settings.startBufferSeconds}") {
                         settings=settings.copy(startBufferSeconds=it.toInt());SpeechController.settings(context,settings)
                     }
                 }
@@ -225,6 +256,26 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
                 }, label = { Text(unit.replaceFirstChar { it.titlecase() }) })
             }
         }
+        if(settings.backend.isP4) {
+            val presets=NarrationPacing.presets
+            val current=presets.entries.firstOrNull{it.value==listOf(settings.p4Sentence,settings.p4Paragraph,settings.p4Chapter)}?.key
+            var custom by remember(settings.backend){mutableStateOf(current==null)}
+            ChoiceRow("Narration pauses",presets.keys.toList()+"Custom",if(custom)"Custom" else current?:"Custom"){name->
+                custom=name=="Custom"
+                presets[name]?.let{v->
+                    settings=settings.copy(p4Sentence=v[0],p4Paragraph=v[1],p4Chapter=v[2])
+                    SpeechController.settings(context,settings)
+                }
+            }
+            listOf("Sentence" to settings.p4Sentence,"Paragraph" to settings.p4Paragraph,"Chapter" to settings.p4Chapter).forEachIndexed{i,pair->
+                if(custom){
+                    Text("${pair.first} · ${pair.second} ms")
+                    Slider(pair.second.toFloat(),{x->val n=(x/50).roundToInt()*50
+                        settings=when(i){0->settings.copy(p4Sentence=n);1->settings.copy(p4Paragraph=n);else->settings.copy(p4Chapter=n)}
+                    },valueRange=0f..5000f,steps=99,onValueChangeFinished={SpeechController.settings(context,settings)})
+                }
+            }
+        } else {
         Text("Extra pauses", style = MaterialTheme.typography.titleSmall)
         Text("Between sentences · ${settings.sentencePauseMillis} ms", style = MaterialTheme.typography.bodySmall)
         Slider(settings.sentencePauseMillis.toFloat(), { settings = settings.copy(sentencePauseMillis = (it / 100).roundToInt() * 100) },
@@ -232,6 +283,7 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
         Text("Between paragraphs · ${settings.paragraphPauseMillis} ms", style = MaterialTheme.typography.bodySmall)
         Slider(settings.paragraphPauseMillis.toFloat(), { settings = settings.copy(paragraphPauseMillis = (it / 100).roundToInt() * 100) },
             valueRange = 0f..2000f, steps = 19, onValueChangeFinished = { SpeechController.settings(context, settings) })
+        }
         if (thisBook && !settingsOnly) {
             Text("Sleep timer", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

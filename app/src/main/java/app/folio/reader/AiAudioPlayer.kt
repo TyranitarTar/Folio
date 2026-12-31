@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** One synthesized passage. Samples are mono PCM and must not change during playback. */
-data class AiAudioClip(val samples: FloatArray, val sampleRate: Int = 24000, val synthesisMillis: Long = 0, val digest: String? = null)
+data class AiAudioClip(val samples: FloatArray, val sampleRate: Int = 24000, val synthesisMillis: Long = 0, val digest: String? = null, val padding:Int=0)
 enum class AiPlaybackPhase { STOPPED, BUFFERING, PLAYING, PAUSED, COMPLETE, ERROR }
 data class AiPlaybackState(
     val utteranceId: String? = null, val phase: AiPlaybackPhase = AiPlaybackPhase.STOPPED,

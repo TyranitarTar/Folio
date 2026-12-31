@@ -22,7 +22,7 @@ import org.json.JSONObject
     val context=LocalContext.current
     val state by PicoBenchmarks.state.collectAsStateWithLifecycle()
     val lifecycle=LocalLifecycleOwner.current
-    var extended by remember { mutableStateOf(false) }
+    var length by remember { mutableStateOf("12 passages") }
     var audible by remember { mutableStateOf(true) }
     val label=SpeechSettings(backend=backend).engineLabel
     var wordTarget by remember { mutableIntStateOf(SpeechSettings.load(context).passageTargetWords) }
@@ -57,16 +57,16 @@ import org.json.JSONObject
                 ChoiceRow("Maximum lookahead passages",SpeechBufferConfiguration.lookahead,"$preload") { preload=it.toInt() }
                 ChoiceRow("Startup buffer (seconds)",SpeechBufferConfiguration.startup,"$startup") { startup=it.toInt() }
                 Text("Chunk size sets words per generated passage. Lookahead is a capacity limit; playback starts when the audio-time target or safe buffer limit is reached.",style=MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {Checkbox(compare,{compare=it});Text("Compare 1–8 threads (longer)")}
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {Checkbox(compare,{compare=it});Text(when(backend){"plapre4"->"Compare workers and threads (longer)";"plapre4nano"->"Compare 1–4 threads";else->"Compare 1–8 threads (longer)"})}
                 ChoiceRow("Playback speed",SpeechBufferConfiguration.speeds,"$playback") { playback=it.toFloat() }
             }
             if(!state.running)Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(checked=audible,onCheckedChange={audible=it})
                 Text("Include audible live playback trial")
             }
-            if(!state.running && audible && backend.isP4) Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked=extended,onCheckedChange={extended=it})
-                Text("Extended trial · 60 passages with thermal and memory samples")
+            if(!state.running && audible && backend.isP4) {
+                ChoiceRow("Live trial · includes heat and memory samples",listOf("12 passages","60 passages","10 min","30 min"),length){length=it}
+                if(length.endsWith("min")) Text("Timing starts after buffering. Leave the test open until the last passage finishes.")
             }
             if(state.running) {
                 Text("${state.phase} · ${elapsed}s elapsed · ${state.completed}/${state.total} milestones",style=MaterialTheme.typography.bodySmall)
@@ -75,49 +75,53 @@ import org.json.JSONObject
             }
             if(state.backend==backend && state.message.isNotBlank())Text(state.message)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick={PicoBenchmarks.start(context,backend,wordTarget,preload,playback,audible,startup,compare,extended && audible)},enabled=!state.running) { Text(if(compare)"Compare settings" else "Test current settings") }
+                Button(onClick={PicoBenchmarks.start(context,backend,wordTarget,preload,playback,audible,startup,compare,length=="60 passages" && audible,if(audible && length.endsWith("min"))length.substringBefore(" ").toInt() else 0)},enabled=!state.running) { Text(if(compare)"Compare settings" else "Test current settings") }
                 if(state.running)OutlinedButton(onClick={PicoBenchmarks.cancel()}) { Text("Cancel") }
             }
             state.report?.takeIf { state.backend==backend }?.let { report ->
                 val trials=remember(report){JSONObject(report).getJSONArray("trials")}
                 val actual=remember(report){JSONObject(report).optJSONArray("actualWordCounts")?.let{a->(0 until a.length()).map{a.getInt(it)}}.orEmpty()}
                 if(actual.isNotEmpty())Text("Actual chunks: ${actual.minOrNull()}–${actual.maxOrNull()} words (sentence and character bounds apply)",style=MaterialTheme.typography.bodySmall)
-                Text("Thread count · generation time · audio per second",style=MaterialTheme.typography.titleSmall)
-                listOf(1,2,3,4,6,8).forEach { count ->
-                    val items=(0 until trials.length()).map{trials.getJSONObject(it)}.filter{it.getInt("threads")==count}
-                    if(items.isNotEmpty())Text(String.format(java.util.Locale.ENGLISH,"%d threads · %.2f s · %.2f×",count,
-                        items.map{it.getDouble("wallMillis")}.average()/1000,1.0/items.map{it.getDouble("rtf")}.average()))
+                Text("Generation capacity",style=MaterialTheme.typography.titleSmall)
+                (0 until trials.length()).map{trials.getJSONObject(it)}.groupBy{it.optInt("workers",1) to it.getInt("threads")}.forEach { (key,items)->
+                    val speed=1.0/items.map{it.getDouble("rtf")}.average()
+                    val capacity=items.size/items.sumOf{1.0/it.optDouble("wpm")}
+                    val label=if(capacity.isFinite())" · %.0f WPM".format(capacity) else ""
+                    Text("${key.first} × ${key.second} threads · %.2f×".format(speed)+label+if(items.any{it.optBoolean("limited")})" · limited" else "")
                 }
-                Text("Higher is faster. Aim for 2.5× generation for 2× playback with headroom. Heat can reduce speed.",style=MaterialTheme.typography.bodySmall)
+                Text("Generation capacity excludes playback. The live trial includes pauses and buffering.",style=MaterialTheme.typography.bodySmall)
                 val simulation=remember(report) { JSONObject(report).optJSONObject("bufferSimulation") }
                 simulation?.let { row ->
                     val speed=row.optDouble("audioSeconds")/row.optDouble("generationSeconds")
                     if(speed.isFinite()) {
-                        Text("%.2f× generation · %d threads".format(speed,row.optInt("threads")),style=MaterialTheme.typography.titleMedium)
-                        Text(when {
-                            speed>=2.5 && row.optInt("simulatedStalls")==0 -> "Promising for 2×. Confirm with a longer listening session."
-                            speed>=2.0 -> "Limited margin for 2×. Try a slower speed if playback stalls."
-                            else -> "Below 2×. Prepare chapter audio ahead for faster playback."
-                        })
+                        Text("%.2f× · %d worker(s) × %d threads".format(speed,row.optInt("workers",1),row.optInt("threads")),style=MaterialTheme.typography.titleMedium)
+                        val capacity=row.optDouble("capacityWpm")
+                        if(capacity.isFinite()) {
+                            Text("%.0f WPM generated · %.0f WPM at selected playback speed before stalls".format(capacity,row.getDouble("pacedWpm")))
+                            Text("Goal 400 WPM · Stretch 500 WPM")
+                        }
                         if(row.optInt("threads") in 1..8) OutlinedButton(onClick={
                             val saved=SpeechSettings.load(context)
-                            if(saved.backend==backend) SpeechController.settings(context,saved.withThreads(row.getInt("threads")))
+                            if(saved.backend==backend) SpeechController.settings(context,saved.withThreads(row.getInt("threads")).let{if(backend=="plapre4")it.copy(fullWorkers=row.optInt("workers",1)) else it})
                         }, enabled=!state.running){Text("Use tested CPU setting")}
                     }
                     Text("${row.optInt("actualWords")} words · ${row.optInt("preloadedPassages")} maximum lookahead · ${row.optDouble("playbackRate")}×")
                     Text("Simulated buffering: ${row.optInt("simulatedStalls")} stalls · ${"%.1f".format(row.optDouble("simulatedStallSeconds"))} s")
                     Text("Startup target: ${row.optInt("startupBufferSeconds")} seconds · ${row.optInt("initialPreloadedPassages")} passages initially prepared")
                     Text("Generation is measured; playback consumption is simulated. This does not test audio output or Bluetooth.",style=MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick={SpeechController.settings(context,SpeechSettings.load(context).copy(passageTargetWords=row.optInt("requestedWords"),lookaheadPassages=row.optInt("preloadedPassages",4),startBufferSeconds=row.optInt("startupBufferSeconds",12)))},enabled=!state.running) { Text("Use tested chunk and buffer settings") }
+                    OutlinedButton(onClick={SpeechController.settings(context,SpeechSettings.load(context).copy(passageTargetWords=row.optInt("requestedWords"),lookaheadPassages=row.optInt("preloadedPassages",4),startBufferSeconds=row.optInt("startupBufferSeconds",12),bufferProfile=if(backend.isP4)4 else SpeechSettings.load(context).bufferProfile))},enabled=!state.running) { Text("Use tested chunk and buffer settings") }
                 }
                 remember(report){JSONObject(report).optJSONObject("livePlayback")}?.let { row ->
+                    if(row.has("deliveredWpm"))Text("%.0f WPM heard including waits".format(row.getDouble("deliveredWpm")),style=MaterialTheme.typography.titleMedium)
+                    if(row.has("playedCount"))Text("%d passages · %.1f minutes played".format(row.getInt("playedCount"),row.getDouble("playbackWallSeconds")/60))
+                    if(row.optBoolean("limited"))Text("Memory or heat limited this trial to one worker.")
                     val throughput=row.optDouble("audioSeconds")/row.optDouble("generationSeconds")
                     if(throughput.isFinite()) Text("Live generation %.2f× · %d passages".format(throughput,row.optJSONArray("passages")?.length() ?: 0))
                     Text("Startup: ${"%.1f".format(row.optDouble("startupWallSeconds"))} s · ${row.optInt("preloadedPassages")} passages initially ready")
                     Text("Live audio: ${row.optDouble("appliedPlaybackRate")}× · ${row.optInt("queueWaits")} queue waits · ${"%.1f".format(row.optDouble("queueWaitSeconds"))} s")
                     Text("${row.optInt("generationOverlappedPlayback")} passages generated while playback was active. Completion callbacks measure queue starvation, not acoustic or Bluetooth delay.",style=MaterialTheme.typography.bodySmall)
                 }
-                OutlinedButton(onClick={ context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,report),"Share $label report")) }) { Text("Share diagnostics report") }
+                OutlinedButton(onClick={ context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,if(report.length<160000)report else JSONObject(report).apply{optJSONObject("livePlayback")?.remove("passages");put("details","Per-passage timings omitted for Android sharing limits.")}.toString()),"Share $label report")) }) { Text("Share diagnostics report") }
             }
         }
     }

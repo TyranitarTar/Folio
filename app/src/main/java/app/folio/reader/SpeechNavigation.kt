@@ -37,6 +37,7 @@ internal object SpeechNavigation {
         return range(book,previous,unit)?.let { book.cursor(previous.sectionIndex,it.first) }
     }
     fun pauseAfter(book: BookText, last: ReadingCursor, next: ReadingCursor, settings: SpeechSettings): Long {
+        if(settings.backend.isP4)return 0L // Pauses are part of the continuous playback stream.
         val sentenceEnd = book.sentence(last)?.endWord
         val paragraphEnd = book.paragraph(last)?.endWord
         val moved = next.sectionIndex != last.sectionIndex

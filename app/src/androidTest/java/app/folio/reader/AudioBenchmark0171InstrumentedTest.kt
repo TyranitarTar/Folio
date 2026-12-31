@@ -31,4 +31,19 @@ class AudioBenchmark0171InstrumentedTest {
         }
         delay(700);withTimeout(5000){task.cancelAndJoin()};assertTrue(stopped)
     }
+
+    @Test fun outOfOrderGenerationKeepsPlaybackOrdered()=runBlocking<Unit>{
+        val finished=java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val r=withTimeout(25000){
+            LiveSpeechBenchmark.run(4,8,1.5f,startupSeconds=1,workers=4){index->
+                delay(if(index==0)400L else 30L)
+                finished.add(index)
+                AiAudioClip(FloatArray(12000){n->(kotlin.math.sin(n*2*Math.PI*(220+index*10)/24000)*.08).toFloat()})
+            }
+        }
+        assertTrue(finished.first()!=0)
+        assertEquals(8,r.getInt("playedCount"))
+        assertEquals(0,r.getInt("queueWaits"))
+        for(i in 0..7)assertEquals(i,r.getJSONArray("passages").getJSONObject(i).getInt("index"))
+    }
 }

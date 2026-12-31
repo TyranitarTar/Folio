@@ -10,7 +10,7 @@ use std::{path::Path,sync::atomic::{AtomicBool,Ordering}};
 use anyhow::{Result,ensure};
 use model::{TtsModel,VoiceState,CpuBackend};
 struct Speech<Q:CpuBackend>{net:TtsModel<Q>, voices:[VoiceState<Q>;2]}
-trait Generate: Send {
+trait Generate: Send + Sync {
  fn generate(&self,voice:usize,text:&str,stop:&AtomicBool,cb:&mut(dyn FnMut(&[f32])->Result<()>+Send))->Result<()>;
 }
 impl<Q:CpuBackend> Generate for Speech<Q>{
@@ -37,7 +37,11 @@ impl Engine {
  }
  pub fn render(&self,v:usize,text:&str,stop:&AtomicBool)->Result<Vec<f32>>{
  ensure!(v<2 && !text.trim().is_empty() && text.len()<6000);
- xn::set_num_threads(self.threads); let mut samples=vec![0f32;128];
+ self.render_width(v,text,stop,self.threads)
+ }
+ pub fn render_width(&self,v:usize,text:&str,stop:&AtomicBool,width:usize)->Result<Vec<f32>>{
+ ensure!((1..=8).contains(&width) && v<2 && !text.trim().is_empty() && text.len()<6000);
+ xn::set_num_threads(width); let mut samples=vec![0f32;128];
  self.speech.generate(v,text,stop,&mut |part|{
  ensure!(!stop.load(Ordering::Relaxed) && samples.len()+part.len()<24000*120);
  samples.extend_from_slice(part); Ok(())

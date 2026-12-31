@@ -102,7 +102,7 @@ class AiListeningStore(context: Context) {
     fun ensurePinned(key: String, clip: AiAudioClip, active: () -> Boolean = { true }) = synchronized(cacheLock) {
         if (!active()) return@synchronized
         synchronized(pinLock) { pinned.getOrPut(cacheRoot) { mutableSetOf() }.apply { clear(); add(key) } }
-        if (!clipFile(key).isFile) saveClip(key, clip)
+        if (!clipFile(key).isFile) saveClip(key, if(clip.padding==0)clip else clip.copy(samples=clip.samples.copyOf(clip.samples.size-clip.padding),padding=0))
     }
     fun unpin(key: String? = null) = synchronized(pinLock) { if (key == null) pinned[cacheRoot]?.clear() else pinned[cacheRoot]?.remove(key); Unit }
     fun saveClip(key: String, clip: AiAudioClip) = synchronized(cacheLock) {

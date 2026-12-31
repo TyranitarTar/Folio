@@ -4,6 +4,16 @@
 
   "releases": [
     {
+      "version": "0.21.1",
+      "date": "2026-12-31",
+      "summary": "Plapre 4 parallel narration, natural pauses and WPM diagnostics.",
+      "changes": [
+        "Compare CPU workers for full Plapre 4. Nano keeps one worker. Existing voice packs still work.",
+        "Choose Short, Natural, Relaxed or custom pauses between sentences, paragraphs and chapters.",
+        "Measure delivered words per minute in the live test and compare generation capacity with 400 and 500 WPM."
+      ]
+    },
+    {
       "version": "0.21.0",
       "date": "2026-12-31",
       "summary": "New Danish AI voices from Plapre 4 Nano and Plapre 4.",

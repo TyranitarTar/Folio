@@ -1,6 +1,6 @@
 # Folio Plapre 4 runtime
 
-Android uses one passage worker and the streaming decoder from Kyutai Pocket TTS
+Android uses one to four passage workers and the streaming decoder from Kyutai Pocket TTS
 v4.0.2 (5d508edee5daec438dbbed2c5714b55aaa49f751). The adapted modules in
 src remove networking, voice cloning, the server and CLI. We load only the
 two verified speaker states. The audio callback is internal. Folio queues
@@ -20,7 +20,17 @@ and Android NDK r27. From a fresh checkout set CARGO_HOME to a local cache,
 run cargo fetch, then python prepare_runtime.py. This patches the downloaded
 xn 0.2.11 in a private local copy so the test can switch CPU pool widths.
 The half 2.7.1 patch checks for AVX before using F16C on virtual x86 CPUs.
-The global settings are changed only between serial calls. Build with
+Each lane has a dedicated CPU pool per tested width. Decoder threads inherit
+the caller's lane and width. A shared, immutable model serves several passage
+states with separate noise generators and stop flags. The benchmark changes
+the width between trials without reopening the verified model. Nano runs
+on one lane. Memory or thermal pressure restricts new requests to lane zero.
+
+The Android adapter is bound to xn CpuDevice. The optional xn Vulkan backend
+is not a switch for the model. It would need a port of its tensor allocations,
+states, and decoder operations followed by actual Adreno timing. QNN HTP via
+ONNX Runtime would require a fixed shape export and quantization. Neither
+accelerator is used here. The full model remains FP32 with guidance enabled. Build with
 RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" and the NDK's API 26
 clang linker for each target via CARGO_TARGET_<TRIPLE>_LINKER.
 Run cargo build --lib --release --target <triple> and copy libfolio_p4.so

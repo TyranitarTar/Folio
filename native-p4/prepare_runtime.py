@@ -12,15 +12,18 @@ def patch(file,*pairs):
   assert a in s,a
   s=s.replace(a,b)
  (dest/file).write_text(s,'utf8')
-# Change width only between complete requests on Folio's serial native worker.
-patch('src/threadpool.rs',('static POOL: OnceLock<Pool> = OnceLock::new();','''static POOLS: [OnceLock<Pool>; 8] = [const { OnceLock::new() };8];
+# Use independent pools per lane. Decoder threads inherit lane and width explicitly.
+patch('src/threadpool.rs',('static POOL: OnceLock<Pool> = OnceLock::new();','''static POOLS: [OnceLock<Pool>; 32] = [const { OnceLock::new() };32];
+thread_local! { static LANE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+pub fn set_lane(n:usize){LANE.set(n.min(3));}
 fn selected_pool() -> &'static OnceLock<Pool> {
-    &POOLS[crate::get_num_threads().clamp(1,8)-1]
+    &POOLS[LANE.get()*8+crate::get_num_threads().clamp(1,8)-1]
 }'''),('POOL.get','selected_pool().get'))
 patch('src/utils.rs',('''    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     unsafe {
         std::env::set_var("RAYON_NUM_THREADS", num_threads.to_string());
-    }''',''))
+    }''',''),('static NUM_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);','thread_local! { static NUM_THREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }'),('NUM_THREADS.store(num_threads, std::sync::atomic::Ordering::Relaxed);','NUM_THREADS.set(num_threads);'),('NUM_THREADS.load(std::sync::atomic::Ordering::Relaxed)','NUM_THREADS.get()'))
+
 (root/'.cargo').mkdir(exist_ok=True)
 (root/'.cargo/config.toml').write_text('[patch.crates-io]\nxn = { path = "xn-local" }\n')
 
@@ -30,3 +33,4 @@ dest=root/'half-local'
 if not dest.exists():shutil.copytree(src,dest)
 patch('src/binary16/arch.rs',('if is_x86_feature_detected!("f16c") {','if is_x86_feature_detected!("avx") && is_x86_feature_detected!("f16c") {'))
 with (root/'.cargo/config.toml').open('a') as f:f.write('half = { path = "half-local" }\n')
+

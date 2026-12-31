@@ -82,7 +82,7 @@ class NotebookTest {
     @Test fun canonicalHistoryHasCurrentNotesAndNoDuplicateVersions() {
         val context=ApplicationProvider.getApplicationContext<Context>()
         val history=ReleaseCatalog.history(context)
-        assertEquals("0.21.0",history.first().version)
+        assertEquals("0.21.1",history.first().version)
         assertEquals("2026-12-31",history.first().date)
         val notebooks=history.first{it.version=="0.17.2"}
         assertEquals("2026-11-14",notebooks.date)
