@@ -20,9 +20,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use xn::{BackendQ, Tensor, WithDTypeF};
 
-/// The backends this binary runs on: the CPU, with f32 or int8 weights.
-pub trait CpuBackend: BackendQ<B = xn::CpuDevice> {}
-impl<Q: BackendQ<B = xn::CpuDevice>> CpuBackend for Q {}
+/// Model backends share the same FP32 speech pipeline.
+pub trait SpeechBackend: BackendQ {}
+impl<Q: BackendQ> SpeechBackend for Q {}
 
 const TOKENS_PER_SECOND_ESTIMATE: f64 = 3.0;
 const GEN_SECONDS_PADDING: f64 = 2.0;
@@ -52,11 +52,11 @@ impl Default for LoadOptions {
 }
 
 /// The flow LM state after a voice prompt, which every generation starts from.
-pub struct VoiceState<Q: CpuBackend> {
+pub struct VoiceState<Q: SpeechBackend> {
     transformer_state: StreamingTransformerState<Q::T, Q::B>,
 }
 
-impl<Q: CpuBackend> VoiceState<Q> {
+impl<Q: SpeechBackend> VoiceState<Q> {
     /// Positions the prompt fills.
     pub fn len(&self) -> usize {
         match self.transformer_state.layer_states.first() {
@@ -110,7 +110,7 @@ impl<Q: CpuBackend> VoiceState<Q> {
     }
 }
 
-pub struct TtsModel<Q: CpuBackend> {
+pub struct TtsModel<Q: SpeechBackend> {
     pub config: Config,
     pub origin: Origin,
     model: TTSModel<Q>,
@@ -124,9 +124,9 @@ pub struct TtsModel<Q: CpuBackend> {
     head_dim: usize,
 }
 
-impl<Q: CpuBackend> TtsModel<Q> {
+impl<Q: SpeechBackend> TtsModel<Q> {
     /// Port of `TTSModel.load_model`, for the config already read.
-    pub fn load(config: Config, origin: Origin, options: &LoadOptions) -> Result<Self> {
+    pub fn load(config: Config, origin: Origin, options: &LoadOptions,dev:Q::B) -> Result<Self> {
         let mut weight_files = WeightFiles::default();
         let mut has_voice_cloning = true;
         if let Some(mimi_path) = config.mimi.weights_path.as_deref() {
@@ -183,7 +183,7 @@ impl<Q: CpuBackend> TtsModel<Q> {
             .eos_threshold
             .unwrap_or(config.default_eos_threshold);
         let ptts_config = config.to_ptts(decode_steps, eos_threshold)?;
-        let weights = crate::weights::load(&weight_files)?;
+        let weights = crate::weights::load(&weight_files,dev)?;
         let model = TTSModel::<Q>::load(
             &weights.vb,
             Box::new(SharedTokenizer(tokenizer.clone())),

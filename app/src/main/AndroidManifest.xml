@@ -14,6 +14,7 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" tools:replace="android:authorities" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" tools:replace="android:resource"/>
         </provider>
+        <service android:name=".VulkanTrialService" android:exported="false" android:process=":folio_gpu"/>
         <service android:name=".SpeechService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".AudiobookService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge"/>

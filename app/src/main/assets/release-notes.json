@@ -4,6 +4,16 @@
 
   "releases": [
     {
+      "version": "0.21.2",
+      "date": "2026-12-31",
+      "summary": "Plapre 4 adaptive workers and a Vulkan GPU trial.",
+      "changes": [
+        "Compare CPU and Vulkan on the full Danish model in Performance test. This optional diagnostic leaves narration on CPU.",
+        "Workers recover gradually after heat or memory pressure. See the cause of slowdowns, sampled worker counts and a listening pace graph.",
+        "Automatic buffering starts sooner. Short benchmarks limit the initial buffer so pauses are easier to spot."
+      ]
+    },
+    {
       "version": "0.21.1",
       "date": "2026-12-31",
       "summary": "Plapre 4 parallel narration, natural pauses and WPM diagnostics.",

@@ -18,7 +18,7 @@ fn guarded<T:Default>(mut env:JNIEnv,f:impl FnOnce(&mut JNIEnv)->Result<T>)->T{
 pub extern "system" fn Java_app_folio_reader_P4Native_open(env:JNIEnv,_:JObject,folder:JString,nano:jboolean,n:jint)->jlong{
  guarded(env,|e|{
  let dir:String=e.get_string(&folder)?.into();
- let engine=Engine::new(&dir,nano!=0,n as usize)?;
+ let engine=if n==0 && nano==0 {Engine::vulkan(&dir)?.0} else {Engine::new(&dir,nano!=0,n as usize)?};
  let id=NEXT.fetch_add(1,Ordering::Relaxed);
  MAP.lock().unwrap().insert(id,Arc::new(Slot{engine,stop:std::array::from_fn(|_|false.into())}));Ok(id)
  })

@@ -63,7 +63,7 @@ internal object LiveSpeechBenchmark {
         }
         try {
             var initialCount=0;var buffered=0.0
-            while(initialCount<minOf(preload,total)) {
+            while(initialCount<minOf(preload,if(total>=12)total/4 else total)) {
                 progress("Prebuffer · passage ${initialCount+1} · ${"%.1f".format(buffered/rate)} / $startupSeconds s")
                 val clip=ready[initialCount]!!.await();buffered+=clip.samples.size.toDouble()/clip.sampleRate;initialCount++
                 if(buffered/rate>=startupSeconds)break
@@ -94,6 +94,7 @@ internal object LiveSpeechBenchmark {
                     check(completed.receive()=="$index"){"Playback completion order changed."}
                 }
                 budget.release(index)
+                synchronized(rows){rows.getJSONObject(index).put("playedAtSeconds",(System.nanoTime()-playbackStart)/1e9)}
                 playedCount++
                 if(durationMinutes>0 && System.nanoTime()-playbackStart>=durationMinutes*60_000_000_000L){
                     producer.cancel()

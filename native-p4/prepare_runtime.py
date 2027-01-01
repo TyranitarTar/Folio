@@ -24,6 +24,12 @@ patch('src/utils.rs',('''    #[cfg(not(all(target_arch = "wasm32", target_os = "
         std::env::set_var("RAYON_NUM_THREADS", num_threads.to_string());
     }''',''),('static NUM_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);','thread_local! { static NUM_THREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }'),('NUM_THREADS.store(num_threads, std::sync::atomic::Ordering::Relaxed);','NUM_THREADS.set(num_threads);'),('NUM_THREADS.load(std::sync::atomic::Ordering::Relaxed)','NUM_THREADS.get()'))
 
+patch('src/vulkan_backend/mod.rs',('.find_memory_type(req.memory_type_bits, unified)', '''.find_memory_type(req.memory_type_bits, unified)
+            .filter(|&i| !cfg!(target_os="windows") || self.mem_props.memory_heaps[self.mem_props.memory_types[i as usize].heap_index as usize].size>=3*1024*1024*1024u64)
+            .or_else(|| (0..self.mem_props.memory_type_count).find(|&i| {
+                let t=self.mem_props.memory_types[i as usize];
+                (req.memory_type_bits & (1<<i))!=0 && t.property_flags.contains(host) && !t.property_flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+            }))'''))
 (root/'.cargo').mkdir(exist_ok=True)
 (root/'.cargo/config.toml').write_text('[patch.crates-io]\nxn = { path = "xn-local" }\n')
 

@@ -32,10 +32,10 @@ internal object NarrationPacing {
             3->30
             4->s.startBufferSeconds
             else->when{
-                throughput<=0->s.startBufferSeconds
+                throughput<=0->minOf(6,s.startBufferSeconds)
                 throughput>=1.6*s.rate->5
-                throughput>=1.1*s.rate->12
-                else->24
+                throughput>=1.1*s.rate->6
+                else->8
             }
         }
     }

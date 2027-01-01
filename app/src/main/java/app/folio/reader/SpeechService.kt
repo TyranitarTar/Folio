@@ -797,7 +797,7 @@ class SpeechService : Service() {
             // Pay preparation once, ahead of playback, rather than after each short line.
             val target=NarrationPacing.startup(settings,measuredThroughput)
             var slot=0
-            while(seconds/settings.playbackRate<target) {
+            while(seconds/settings.playbackRate<target && (!settings.backend.isP4 || settings.bufferProfile!=0 || slot<2)) {
                 val pending=ahead.elementAtOrNull(slot++)?:break
                 val prepared = pending.audio.await().getOrThrow()
                 seconds += prepared.samples.size.toDouble() / prepared.sampleRate

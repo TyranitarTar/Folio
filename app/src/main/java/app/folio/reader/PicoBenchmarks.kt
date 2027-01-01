@@ -33,6 +33,20 @@ internal object PicoBenchmarks {
         if(text!=null && !mutable.value.running && runCatching { JSONObject(text).getJSONArray("trials") }.isSuccess)
             mutable.value=PicoBenchmarkState(message="Saved report from this device",report=text,backend=backend)
     }
+    fun gpu(context:Context){
+        if(job?.isActive==true || mutable.value.running || SpeechController.serviceRunning)return
+        val app=context.applicationContext
+        job=scope.launch{
+            if(!execution.tryLock())return@launch
+            mutable.value=PicoBenchmarkState(running=true,backend="plapre4",startedAt=android.os.SystemClock.elapsedRealtime(),phase="Loading / warm-up",message="Checking pack and comparing CPU with Vulkan…")
+            try{
+                val result=VulkanTrial.run(app,SpeechSettings.load(app).p4Voice)
+                mutable.value=PicoBenchmarkState(backend="plapre4",message=result)
+            }catch(e:CancellationException){mutable.value=PicoBenchmarkState(backend="plapre4",message="GPU trial cancelled.")}
+            catch(e:Throwable){mutable.value=PicoBenchmarkState(backend="plapre4",message=e.message.orEmpty().take(250))}
+            finally{execution.unlock()}
+        }
+    }
     fun cancel() { job?.cancel();activeRun?.cancel();engine?.cancelGeneration() }
     fun start(context:Context,backend:String="pico",wordTarget:Int=0,preload:Int=4,playbackRate:Float=1f,audible:Boolean=true,startupSeconds:Int=12,compareThreads:Boolean=false,extended:Boolean=false,durationMinutes:Int=0) {
         require(backend in setOf("pico","plapre3","plapre4nano","plapre4"))
@@ -96,6 +110,7 @@ internal object PicoBenchmarks {
             val local=shared?:createLocalSpeechEngine(app,backend,threads,onPreparation={progress(it)});engine=local
             try {
                 val loading=System.nanoTime();local.prepare();val loadMs=(System.nanoTime()-loading)/1e6
+                (local as? P4Engine)?.beginTrial()
                 val cold=System.nanoTime();local.generate("Godmorgen. Hun åbner sin bog.",selected.withThreads(threads))
                 val firstMs=(System.nanoTime()-cold)/1e6
                 mutable.value=mutable.value.copy(phase="Generation")
@@ -106,7 +121,7 @@ internal object PicoBenchmarks {
                 val frames=clips.sumOf{it.samples.size}
                 val wall=(System.nanoTime()-began)/1e6;val cpuMs=Process.getElapsedCpuTime()-cpu
                 val profile=(local as? PicoEngine)?.lastProfile
-                trials.put(JSONObject().put("workers",workers).put("limited",(local as? P4Engine)?.limited==true).put("wpm",60000.0*workers*prompt.split(' ').size/wall).put("loadMs",loadMs).put("firstPassageMs",firstMs).put("round",round).put("threads",threads).put("wallMillis",wall)
+                trials.put(JSONObject().put("workers",workers).put("limited",(local as? P4Engine)?.limited==true).put("reason",(local as? P4Engine)?.limitReason.orEmpty()).put("activeWorkers",(local as? P4Engine)?.lastDecision?.workers?:workers).put("wpm",60000.0*workers*prompt.split(' ').size/wall).put("loadMs",loadMs).put("firstPassageMs",firstMs).put("round",round).put("threads",threads).put("wallMillis",wall)
                     .put("processCpuMillis",cpuMs).put("averageProcessCpuCores",cpuMs/wall)
                     .put("audioSeconds",frames.toDouble()/clip.sampleRate).put("rtf",wall*clip.sampleRate/frames/1000)
                     .apply { if(profile!=null) put("prefillMillis",profile[0]/1e6).put("decodeMillis",profile[1]/1e6).put("samplingMillis",profile[2]/1e6)
@@ -156,6 +171,7 @@ internal object PicoBenchmarks {
         val buffered=JSONArray();var stallSeconds=0.0;var stalls=0;var generationSeconds=0.0;var playEnd=0.0;var generatedAudio=0.0;var initialCount=0;var playbackStarted=false;var initialBufferedSeconds=0.0
         try {
             local.prepare()
+            (local as? P4Engine)?.beginTrial()
             val batch=ArrayDeque<AiAudioClip>()
             var batchSeconds=0.0
             for(index in 0 until 12) {
@@ -176,7 +192,7 @@ internal object PicoBenchmarks {
                 buffered.put(JSONObject().put("computeSeconds",compute).put("audioSeconds",duration))
                 if(!playbackStarted) {
                     initialCount++;initialBufferedSeconds+=duration;playEnd+=duration/playbackRate
-                    if(initialCount>=preload || initialBufferedSeconds/playbackRate>=startupSeconds) {playbackStarted=true;playEnd+=generationSeconds}
+                    if(initialCount>=minOf(preload,3) || initialBufferedSeconds/playbackRate>=startupSeconds) {playbackStarted=true;playEnd+=generationSeconds}
                 } else {
                     val wait=(generationSeconds-playEnd).coerceAtLeast(0.0)
                     if(wait>0){stalls++;stallSeconds+=wait}
@@ -185,7 +201,7 @@ internal object PicoBenchmarks {
             }
         } finally { if(local!==shared){local.close();engine=shared} }
         milestone()
-        val buffer=JSONObject().put("workers",workers).put("capacityWpm",words(12)*60/generationSeconds).put("pacedWpm",words(12)*60*playbackRate/generatedAudio).put("preloadedPassages",preload).put("initialPreloadedPassages",initialCount).put("startupBufferSeconds",startupSeconds).put("playbackRate",playbackRate.toDouble()).put("requestedWords",wordTarget)
+        val buffer=JSONObject().put("reason",(local as? P4Engine)?.limitReason.orEmpty()).put("workers",workers).put("capacityWpm",words(12)*60/generationSeconds).put("pacedWpm",words(12)*60*playbackRate/generatedAudio).put("preloadedPassages",preload).put("initialPreloadedPassages",initialCount).put("startupBufferSeconds",startupSeconds).put("playbackRate",playbackRate.toDouble()).put("requestedWords",wordTarget)
             .put("actualWords",prompt.split(' ').size).put("threads",best).put("generationSeconds",generationSeconds).put("audioSeconds",generatedAudio)
             .put("simulatedStalls",stalls).put("simulatedStallSeconds",stallSeconds).put("passages",buffered)
             .put("method","Real batched generation; modeled audio consumption after preloading. No physical playback, Bluetooth or real queue stall measurement.")
@@ -200,12 +216,28 @@ internal object PicoBenchmarks {
             val playbackEngine=shared?:createLocalSpeechEngine(app,backend,best,onPreparation={progress(it)});engine=playbackEngine
             try {
                 playbackEngine.prepare()
+                (playbackEngine as? P4Engine)?.beginTrial()
                 LiveSpeechBenchmark.run(preload,if(durationMinutes>0)10000 else if(extended)60 else 12,playbackRate,progress,startupSeconds,workers,durationMinutes) {index->
-                    if(index%(if(durationMinutes>0)25 else 5)==0)synchronized(samples){samples.put(device(app).put("passage",index+1))}
+                    if(index%(if(durationMinutes>0)25 else 5)==0)synchronized(samples){samples.put(device(app).put("passage",index+1).put("activeWorkers",(playbackEngine as? P4Engine)?.lastDecision?.workers?:workers).put("pressure",(playbackEngine as? P4Engine)?.lastDecision?.reason.orEmpty()))}
                     paced(playbackEngine.generate(prompts[index%prompts.size],chosen),index)
                 }.apply{
+                    val timeline=getJSONArray("passages")
+                    var previous=0.0
+                    var wordCount=0
+                    val pace=JSONArray()
+                    for(i in 0 until timeline.length()){
+                        wordCount+=prompts[i%prompts.size].split(' ').size
+                        if(i%5==4 || i==timeline.length()-1){
+                            val t=timeline.getJSONObject(i).getDouble("playedAtSeconds")
+                            if(t>previous)pace.put(wordCount*60/(t-previous))
+                            previous=t
+                            wordCount=0
+                        }
+                    }
+                    put("pace",pace)
                     put("deliveredWpm",words(getInt("playedCount"))*60/getDouble("playbackWallSeconds"))
                     put("limited",(playbackEngine as? P4Engine)?.limited==true)
+                    put("reason",(playbackEngine as? P4Engine)?.limitReason.orEmpty())
                 }
             } finally {playbackEngine.close();engine=null;audio.abandonAudioFocusRequest(focus)}
         } else null

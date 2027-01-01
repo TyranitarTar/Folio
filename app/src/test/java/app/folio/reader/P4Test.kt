@@ -48,10 +48,26 @@ class P4Test {
         assertEquals(24000,clip.samples.size)
         assertSame(clip,NarrationPacing.pad(clip,0,1f))
         assertEquals(90*3*24-2400,NarrationPacing.pad(clip,100,3f).padding)
-        assertEquals(24,NarrationPacing.startup(s,0.8))
+        assertEquals(8,NarrationPacing.startup(s,0.8))
         assertEquals(5,NarrationPacing.startup(s,5.0))
         val app=ApplicationProvider.getApplicationContext<FolioApp>()
         s.copy(p4Chapter=1950,bufferProfile=3).save(app)
         assertEquals(s.copy(p4Chapter=1950,bufferProfile=3),SpeechSettings.load(app))
+    }
+
+    @Test fun governorRecoversWithoutDiscardingTheModel(){
+        val g=WorkerGovernor()
+        fun sample(t:Long,heat:Int=0,free:Long=900,n:Int=4)=g.sample(n,heat,false,free,t)
+        assertEquals(4,sample(0).workers)
+        assertEquals(3,sample(1,1).workers)
+        assertEquals(2,sample(2,2).workers)
+        assertEquals("heat",sample(3,3).reason)
+        assertEquals("",sample(4,n=1).reason)
+        assertEquals(1,sample(14000).workers)
+        assertEquals(2,sample(15004).workers)
+        assertEquals(3,sample(30004).workers)
+        assertEquals(4,sample(45004).workers)
+        assertEquals("memory",sample(45005,free=200).reason)
+        assertEquals("heat and memory",sample(45006,3,200).reason)
     }
 }

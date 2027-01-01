@@ -179,12 +179,12 @@ pub struct WeightFiles {
 }
 
 /// The weights as xn-ptts loads them.
-pub struct Weights {
-    pub vb: xn::nn::Path<xn::CpuDevice>,
+pub struct Weights<B:xn::Backend> {
+    pub vb: xn::nn::Path<B>,
 }
 
 /// Memory-maps the checkpoint files.
-pub fn load(files: &WeightFiles) -> Result<Weights> {
+pub fn load<B:xn::Backend>(files: &WeightFiles,dev:B) -> Result<Weights<B>> {
     // The Mimi file's tensors replace the bundle's: xn-ptts loads the files in order, a later
     // tensor of the same name replacing an earlier one, and those only the bundle has are left
     // out.
@@ -242,7 +242,7 @@ pub fn load(files: &WeightFiles) -> Result<Weights> {
             remap_key(name)
         }
     };
-    let vb = xn::nn::VB::load_with_key_map(&paths, xn::CPU, key_map)
+    let vb = xn::nn::VB::load_with_key_map(&paths, dev, key_map)
         .with_context(|| format!("cannot load the weights in {paths:?}"))?;
     Ok(Weights { vb: vb.root() })
 }

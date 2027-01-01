@@ -53,10 +53,14 @@ import org.json.JSONObject
             Text("$label performance test",style=MaterialTheme.typography.headlineSmall)
             Text("Tests your passage size, lookahead and startup buffer; optional comparison tests threads. The optional live trial plays audio while generating upcoming passages. Stop narration first; this may take several minutes.")
             if(!state.running) {
+                if(backend=="plapre4" && android.os.Process.is64Bit()){
+                    OutlinedButton(onClick={PicoBenchmarks.gpu(context)},enabled=!SpeechController.serviceRunning){Text("Compare CPU and Vulkan GPU")}
+                    Text("Experimental · two full-model passages on each processor. Keep Folio open. Narration stays on CPU.",style=MaterialTheme.typography.bodySmall)
+                }
                 ChoiceRow("Target words (nearest sentence)",SpeechBufferConfiguration.words,if(wordTarget==0)"Default" else "$wordTarget") { wordTarget=it.toIntOrNull() ?: 0 }
                 ChoiceRow("Maximum lookahead passages",SpeechBufferConfiguration.lookahead,"$preload") { preload=it.toInt() }
                 ChoiceRow("Startup buffer (seconds)",SpeechBufferConfiguration.startup,"$startup") { startup=it.toInt() }
-                Text("Chunk size sets words per generated passage. Lookahead is a capacity limit; playback starts when the audio-time target or safe buffer limit is reached.",style=MaterialTheme.typography.bodySmall)
+                Text("The 12-passage test starts after at most three passages. Chunk size sets words per generated passage. Lookahead is a capacity limit; playback starts when the audio-time target or safe buffer limit is reached.",style=MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {Checkbox(compare,{compare=it});Text(when(backend){"plapre4"->"Compare workers and threads (longer)";"plapre4nano"->"Compare 1–4 threads";else->"Compare 1–8 threads (longer)"})}
                 ChoiceRow("Playback speed",SpeechBufferConfiguration.speeds,"$playback") { playback=it.toFloat() }
             }
@@ -87,7 +91,7 @@ import org.json.JSONObject
                     val speed=1.0/items.map{it.getDouble("rtf")}.average()
                     val capacity=items.size/items.sumOf{1.0/it.optDouble("wpm")}
                     val label=if(capacity.isFinite())" · %.0f WPM".format(capacity) else ""
-                    Text("${key.first} × ${key.second} threads · %.2f×".format(speed)+label+if(items.any{it.optBoolean("limited")})" · limited" else "")
+                    Text("${key.first} × ${key.second} threads · %.2f×".format(speed)+label+if(items.any{it.optBoolean("limited")})" · "+items.map{it.optString("reason","limited")}.filter{it.isNotBlank()}.distinct().joinToString() else "")
                 }
                 Text("Generation capacity excludes playback. The live trial includes pauses and buffering.",style=MaterialTheme.typography.bodySmall)
                 val simulation=remember(report) { JSONObject(report).optJSONObject("bufferSimulation") }
@@ -106,6 +110,7 @@ import org.json.JSONObject
                         }, enabled=!state.running){Text("Use tested CPU setting")}
                     }
                     Text("${row.optInt("actualWords")} words · ${row.optInt("preloadedPassages")} maximum lookahead · ${row.optDouble("playbackRate")}×")
+                    if(row.optString("reason").isNotBlank())Text("Simulation limited by "+row.optString("reason"))
                     Text("Simulated buffering: ${row.optInt("simulatedStalls")} stalls · ${"%.1f".format(row.optDouble("simulatedStallSeconds"))} s")
                     Text("Startup target: ${row.optInt("startupBufferSeconds")} seconds · ${row.optInt("initialPreloadedPassages")} passages initially prepared")
                     Text("Generation is measured; playback consumption is simulated. This does not test audio output or Bluetooth.",style=MaterialTheme.typography.bodySmall)
@@ -114,7 +119,24 @@ import org.json.JSONObject
                 remember(report){JSONObject(report).optJSONObject("livePlayback")}?.let { row ->
                     if(row.has("deliveredWpm"))Text("%.0f WPM heard including waits".format(row.getDouble("deliveredWpm")),style=MaterialTheme.typography.titleMedium)
                     if(row.has("playedCount"))Text("%d passages · %.1f minutes played".format(row.getInt("playedCount"),row.getDouble("playbackWallSeconds")/60))
-                    if(row.optBoolean("limited"))Text("Memory or heat limited this trial to one worker.")
+                    if(row.optBoolean("limited"))Text("Reduced workers during trial · "+row.optString("reason","pressure"))
+                    val samples=JSONObject(report).optJSONArray("deviceSamples")
+                    if(samples!=null && samples.length()>0 && backend=="plapre4"){
+                        val counts=(0 until samples.length()).map{samples.getJSONObject(it).optInt("activeWorkers",1)}
+                        Text("Sampled worker count · "+counts.fold(mutableListOf<Int>()){a,n->if(a.lastOrNull()!=n)a.add(n);a}.joinToString(" → "))
+                    }
+                    row.optJSONArray("pace")?.let{pace->
+                        if(pace.length()>1){
+                            val values=(0 until pace.length()).map{pace.getDouble(it).toFloat()}
+                            val ink=MaterialTheme.colorScheme.primary
+                            Text("Listening pace · five-passage intervals · %.0f–%.0f WPM".format(values.min(),values.max()),style=MaterialTheme.typography.bodySmall)
+                            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(64.dp)){
+                                val scale=size.height/values.max().coerceAtLeast(1f)
+                                val step=size.width/(values.size-1)
+                                for(i in 1 until values.size)drawLine(ink,androidx.compose.ui.geometry.Offset((i-1)*step,size.height-values[i-1]*scale),androidx.compose.ui.geometry.Offset(i*step,size.height-values[i]*scale),2.dp.toPx())
+                            }
+                        }
+                    }
                     val throughput=row.optDouble("audioSeconds")/row.optDouble("generationSeconds")
                     if(throughput.isFinite()) Text("Live generation %.2f× · %d passages".format(throughput,row.optJSONArray("passages")?.length() ?: 0))
                     Text("Startup: ${"%.1f".format(row.optDouble("startupWallSeconds"))} s · ${row.optInt("preloadedPassages")} passages initially ready")

@@ -23,6 +23,12 @@ class P4InstrumentedTest {
             store.install(pack,archive){_,_->}
         }
         check(store.verify(store.directory(pack),pack))
+        if(InstrumentationRegistry.getArguments().getString("gpu")=="yes"){
+            val result=VulkanTrial.run(app,0)
+            android.util.Log.i("P4Test","Vulkan trial: "+result)
+            check(result.isNotBlank())
+            return@runBlocking
+        }
         val seen=mutableSetOf<String>()
         val settings=SpeechSettings(backend=id,rate=2f)
         for(threads in listOf(2,4)){

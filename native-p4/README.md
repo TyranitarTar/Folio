@@ -24,15 +24,24 @@ Each lane has a dedicated CPU pool per tested width. Decoder threads inherit
 the caller's lane and width. A shared, immutable model serves several passage
 states with separate noise generators and stop flags. The benchmark changes
 the width between trials without reopening the verified model. Nano runs
-on one lane. Memory or thermal pressure restricts new requests to lane zero.
+on one lane. Worker limits apply immediately and restore one lane per 15
+seconds under improved conditions. Cooldown survives benchmark rounds while
+their reported reasons and limits are measured independently.
 
-The Android adapter is bound to xn CpuDevice. The optional xn Vulkan backend
-is not a switch for the model. It would need a port of its tensor allocations,
-states, and decoder operations followed by actual Adreno timing. QNN HTP via
-ONNX Runtime would require a fixed shape export and quantization. Neither
-accelerator is used here. The full model remains FP32 with guidance enabled. Build with
-RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" and the NDK's API 26
-clang linker for each target via CARGO_TARGET_<TRIPLE>_LINKER.
+Full Plapre 4 can run on xn Vulkan in an optional dedicated Android process.
+Use NDK shader-tools with glslc on PATH when building Rust. On Windows a
+small device-local BAR heap falls back to coherent host-visible memory.
+The GPU diagnostic checks a matrix product and loads the original model and
+speaker states. CPU and Vulkan each run one warm-up and two timed sentences.
+The diagnostic never changes the narration engine. If a driver fails, the
+test times out or the process disconnects, CPU narration is still available.
+On desktop run folio-p4 <folder> vk or folio-p4 <folder> cpu. Both overwrite
+the corresponding preview raw files, so use a separate working copy.
+
+qualcomm_probe.py exports fixed-size FP32 graphs of the first transformer
+feed-forward layer for batches 1, 2 and 4 and compares ONNX CPU outputs to
+NumPy. This is a component validation tool only. No QNN runtime or model
+weights are bundled and no Hexagon speed claim follows from CPU validation.
 Run cargo build --lib --release --target <triple> and copy libfolio_p4.so
 to app/src/main/jniLibs/{arm64-v8a,x86_64}. The bundled .so files are
 already compiled. Android builds do not need Cargo.
@@ -48,3 +57,19 @@ as sole argument to generate preview PCM. Run python pack_p4.py from
 android-reader before packaging a new release. Publish under fresh versioned
 URLs and regenerate the signed catalogue when changing weights or samples.
 
+
+## Initial desktop tests, 0.21.2
+
+Desktop RX 5700 XT, FP32, one 4.72-second output per voice, excluding load.
+Freja took 6.35 s on four CPU threads and 13.15 s on Vulkan. Søren took
+6.48 s and 12.34 s. The CPU/GPU waveform correlations were 0.99999999
+and 0.998946. The discrete GPU uses coherent host-visible memory when its
+device-local mapped heap is too small. These are not Adreno measurements.
+
+A separate short profiled run spent 87.8% of GPU time on GEMV. Run
+cargo run --release --example projection -- <model.safetensors> to compare
+the first 4096 by 1024 feed-forward projection with one, two or four rows.
+Five batches of 40 operations measured 1210, 1217, and 551 microseconds per
+row respectively (median). This is an isolated projection test, without the
+scheduling, KV-cache or latency costs of batching entire speech requests.
+No batching speedup is assumed by the app. CPU remains the playback path.

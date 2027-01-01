@@ -27,19 +27,23 @@ internal class P4Engine(context: Context, override val backend:String, requested
     private val preparation=kotlinx.coroutines.sync.Mutex()
     private val nextLane=java.util.concurrent.atomic.AtomicInteger()
     private val memory=app.getSystemService(android.app.ActivityManager::class.java)
-    private val constrained=java.util.concurrent.atomic.AtomicBoolean()
-    private fun allowed(request:Int):Int {
-        if(request<=1 || backend!="plapre4" || constrained.get())return 1
+    private val governor=WorkerGovernor()
+    @Volatile var lastDecision=WorkerGovernor.Decision(1,"")
+        private set
+    private val limits=mutableSetOf<String>()
+    @Synchronized fun beginTrial(){limits.clear()}
+    val limitReason get()=synchronized(this){limits.joinToString(", ")}
+    val limited get()=limitReason.isNotEmpty()
+    @Synchronized private fun allowed(request:Int):Int {
         val info=android.app.ActivityManager.MemoryInfo()
         memory.getMemoryInfo(info)
-        if(info.lowMemory || info.availMem<info.threshold+320L*1024*1024 ||
-            (android.os.Build.VERSION.SDK_INT>=29 && app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus>=3)){
-            constrained.set(true)
-            return 1
-        }
-        return request
+        val heat=if(android.os.Build.VERSION.SDK_INT>=29)app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
+        val choice=governor.sample(if(backend=="plapre4")request else 1,heat,info.lowMemory,
+            (info.availMem-info.threshold)/1048576,android.os.SystemClock.elapsedRealtime())
+        lastDecision=choice
+        if(choice.reason.isNotEmpty())limits.add(choice.reason)
+        return choice.workers
     }
-    val limited get()=constrained.get()
     companion object {
         private val lanes=List(4){i->java.util.concurrent.Executors.newSingleThreadExecutor{r->Thread(r,"Folio Danish "+i).apply{isDaemon=true}}}
     }
