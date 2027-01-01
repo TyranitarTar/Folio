@@ -93,5 +93,31 @@ def main(argv=None):
     print("Pinned speech runtime installed." if args.runtime_only else "Offline AI assets installed.", flush=True)
 
 
+def install_npu():
+    # Keep vendor runtimes out of the source distribution. Restore only at build time.
+    sources = {
+        "qnn.aar": ("com/microsoft/onnxruntime/onnxruntime-android-qnn/1.29.0/onnxruntime-android-qnn-1.29.0.aar", "cc4cfd72a47703aee65d8e6ce7448fa7488e3fff6556f9d6d354ec1687347cfd"),
+        "htp.aar": ("com/qualcomm/qti/qnn-runtime/2.42.0/qnn-runtime-2.42.0.aar", "ecb69bd6a7b1be4717ef10805199fb49ec6b60ca3f481d3068ed9605fba91d5b")
+    }
+    libs = ROOT / "app/src/main/jniLibs/arm64-v8a"
+    jars = ROOT / "app/libs"
+    jars.mkdir(parents=True, exist_ok=True)
+    for name, (path, sha) in sources.items():
+        fetch((name, ("https://repo.maven.apache.org/maven2/" + path, sha)))
+        with zipfile.ZipFile(CACHE / name) as z:
+            if name == "qnn.aar":
+                (jars / "ort-qnn.jar").write_bytes(z.read("classes.jar"))
+            for entry in z.namelist():
+                n = Path(entry).name
+                if n not in {"libonnxruntime.so","libonnxruntime4j_jni.so","libQnnHtp.so","libQnnHtpPrepare.so","libQnnSystem.so","libQnnHtpV81Skel.so","libQnnHtpV81Stub.so"}:
+                    continue
+                data = z.read(entry)
+                if name == "qnn.aar":
+                    data = data.replace(b"libonnxruntime.so", b"libfolionpuort.so")
+                    n = n.replace("libonnxruntime.so","libfolionpuort.so")
+                (libs / n).write_bytes(data)
+
+
 if __name__ == "__main__":
     main()
+    install_npu()

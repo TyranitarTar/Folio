@@ -21,7 +21,7 @@ internal fun createLocalSpeechEngine(context: Context, backend: String, picoThre
         override val backend = "kokoro"
         override val prepared get() = engine.isPrepared
         override suspend fun prepare() = engine.prepare()
-        override suspend fun generate(text: String, settings: SpeechSettings) = engine.generate(text, settings.aiVoice, settings.rate)
+        override suspend fun generate(text: String, settings: SpeechSettings) = engine.generate(text, settings.aiVoice, settings.synthesisRate)
         override fun cancelGeneration() = engine.cancelGeneration()
         override fun close() = engine.close()
     }

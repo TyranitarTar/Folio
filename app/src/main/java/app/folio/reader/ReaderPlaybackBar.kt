@@ -76,9 +76,9 @@ internal fun ReaderPlaybackBar(bookId: String, guide: GuidedReading?, navigate: 
                     guide.setPace(guide.pace.copy(speed = presets.firstOrNull { it > guide.pace.speed } ?: presets.first()))
                 } else {
                     val rates = listOf(.75f,1f,1.25f,1.5f,1.75f,2f,2.5f,3f)
-                    SpeechController.settings(context, options.copy(rate = rates.firstOrNull { it > options.rate + .01f } ?: rates.first()))
+                    SpeechController.settings(context, if(options.useWpm)options.copy(targetWpm=SpeechPace.presets.firstOrNull{it>options.targetWpm}?:150) else options.copy(rate = rates.firstOrNull { it > options.rate + .01f } ?: rates.first()))
                 }
-            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (active) "${guide?.pace?.speed?.toInt()} ${guide?.pace?.unit}" else String.format(Locale.ENGLISH, "%.2f×", speech.playbackRate)) }
+            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (active) "${guide?.pace?.speed?.toInt()} ${guide?.pace?.unit}" else if(options.useWpm)"${options.targetWpm} WPM" else String.format(Locale.ENGLISH, "%.2f×", speech.playbackRate)) }
             IconButton(onClick = {
                 guide?.clear()
                 if (speech.bookId == bookId) SpeechController.stop(context)

@@ -13,6 +13,16 @@ internal fun voiceStorageSize(bytes:Long)="%.1f MB".format(Locale.ROOT,bytes/1_0
     var details by remember { mutableStateOf(false) }
     OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text("Voice storage",style=MaterialTheme.typography.titleMedium)
+        val ctx=androidx.compose.ui.platform.LocalContext.current
+        var npuSize by remember(inventory){mutableStateOf(NpuSupport.size(ctx))}
+        if(npuSize>0){
+            Text("Plapre 4 acceleration · $npuSize MiB")
+            TextButton(onClick={
+                runCatching{VoiceModelUse.reserve(ctx,setOf(VoicePackCatalog.load(ctx).single{it.backend=="plapre4"}.version)).use{NpuSupport.clear(ctx)}}
+                    .onFailure{android.widget.Toast.makeText(ctx,"Stop Plapre 4 first",android.widget.Toast.LENGTH_SHORT).show()}
+                npuSize=NpuSupport.size(ctx)
+            },enabled=!busy){Text("Clear compiled NPU files")}
+        }
         if(inventory==null){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Measuring voice files…",style=MaterialTheme.typography.bodySmall)}else {
             Text("Models ${voiceStorageSize(inventory.modelBytes)} · Reclaimable ${voiceStorageSize(inventory.reclaimableBytes)}")
             Text("Downloads ${voiceStorageSize(inventory.transferBytes)} · Previews and audio ${voiceStorageSize(inventory.entries.filter { it.category=="Cache" }.sumOf { it.bytes })}",style=MaterialTheme.typography.bodySmall)

@@ -1,0 +1,1 @@
+[[523, "0", "linear1.weight", "up"], [16777763, "0", "linear2.weight", "down"], [33555026, "0", "norm2.bias", "b"], [33559136, "0", "norm2.weight", "a"], [33563256, "0", "self_attn.out_proj.weight", "proj"], [37757574, "1", "norm1.bias", "d"], [37761685, "1", "norm1.weight", "c1"], [37765804, "1", "self_attn.in_proj.weight", "qkv"]]

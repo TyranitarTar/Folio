@@ -4,6 +4,16 @@
 
   "releases": [
     {
+      "version": "0.21.3",
+      "date": "2027-01-01",
+      "summary": "Plapre 4 acceleration and narration speed in words per minute.",
+      "changes": [
+        "Full Plapre 4 can use the Galaxy S26 Ultra NPU with four parallel passages. Automatic mode falls back to CPU if unavailable.",
+        "Choose Natural, a WPM target or a fixed multiplier for downloaded voices. Playback adjusts to each passage within 0.5x to 3x.",
+        "Reuse compiled NPU sections between sessions. See or clear their storage in Voice storage."
+      ]
+    },
+    {
       "version": "0.21.2",
       "date": "2026-12-31",
       "summary": "Plapre 4 adaptive workers and a Vulkan GPU trial.",

@@ -12,6 +12,13 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class SpeechSettingsTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
+    @Test fun npuAndCustomWpmSurviveRestart(){
+        val s=SpeechSettings(backend="plapre4",targetWpm=377,npuMode=1)
+        s.save(context)
+        assertEquals(s,SpeechSettings.load(context))
+        assertFalse(NpuSupport.enabled(s))
+        assertFalse(NpuSupport.enabled(s.copy(backend="plapre4nano",npuMode=0)))
+    }
     @Test fun fasterRatesPersistWithoutChangingSupertonicWaveformOrKokoroCachePolicy() {
         for(rate in listOf(2.5f,3f)) {
             val settings=SpeechSettings(backend="supertonic",rate=rate)

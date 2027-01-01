@@ -24,8 +24,8 @@ android {
         applicationId = "app.folio.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.21.2"
+        versionCode = 35
+        versionName = "0.21.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }
@@ -46,7 +46,7 @@ android {
         jniLibs.useLegacyPackaging = true
         // Preserve the checksum-pinned runtime used by existing voices. A newly
         // installed NDK must not rewrite its ELF padding while packaging Pico.
-        jniLibs.keepDebugSymbols += "**/libonnxruntime.so"
+        jniLibs.keepDebugSymbols += setOf("**/libonnxruntime.so","**/libQnn*.so","**/libfolionpuort.so","**/libonnxruntime4j_jni.so")
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     signingConfigs {
@@ -81,6 +81,7 @@ tasks.withType<Test>().configureEach {
     }
 }
 dependencies {
+    implementation(files("libs/ort-qnn.jar"))
     implementation("org.godotengine:godot:4.7.2.stable")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-compose:1.10.1")

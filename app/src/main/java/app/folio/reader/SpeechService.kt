@@ -52,7 +52,9 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
     val passageTargetWords: Int = 0, val lookaheadPassages: Int = 32, val startBufferSeconds: Int = 12,
     val p4Voice:Int=0, val nanoThreads:Int=0, val fullThreads:Int=0,
     val fullWorkers:Int=1, val p4Sentence:Int=200, val p4Paragraph:Int=450, val p4Chapter:Int=1250,
-    val bufferProfile:Int=0) {
+    val bufferProfile:Int=0, val targetWpm:Int=0, val npuMode:Int=0) {
+    val useWpm get()=isLocal && targetWpm in 80..600
+    val bufferRate get()=if(useWpm)(targetWpm/185f).coerceIn(.5f,3f) else playbackRate
     val workers:Int get()=if(backend=="plapre4")fullWorkers.coerceIn(1,minOf(4,8/(inferenceThreads.takeIf{it>0}?:4))) else 1
     val isPlapre: Boolean get() = backend in setOf("pico","plapre3","plapre4nano","plapre4")
     val inferenceThreads: Int get() = when(backend){"plapre4nano"->nanoThreads;"plapre4"->fullThreads;"plapre3"->plapre3Threads;else->picoThreads}
@@ -67,8 +69,8 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
     val localVoice: Int get() = when(backend) { "plapre4nano","plapre4" -> p4Voice; "plapre3" -> plapre3Voice; "supertonic" -> supertonicVoice; "pico" -> picoVoice; else -> aiVoice }
     val localVoiceIdentity: String get() = when(backend) { "plapre4nano","plapre4" -> "$backend:da:$p4Voice"; "plapre3" -> "plapre3:da:$plapre3Voice"; "supertonic" -> "supertonic:$supertonicLanguage:$supertonicVoice"; "pico" -> "pico:da:$picoVoice"; else -> "kokoro:$aiVoice" }
     val engineLabel: String get() = when(backend) { "plapre4nano" -> "Plapre 4 Nano"; "plapre4" -> "Plapre 4"; "plapre3" -> "Plapre 3"; "pico" -> "Plapre Pico"; "supertonic" -> "Supertonic 3"; "kokoro" -> "Kokoro"; else -> "Android speech" }
-    val synthesisRate: Float get() = if (stretchesPlayback) 1f else rate
-    val playbackRate: Float get() = if (stretchesPlayback) rate else 1f
+    val synthesisRate: Float get() = if (stretchesPlayback || useWpm) 1f else rate
+    val playbackRate: Float get() = if (stretchesPlayback && !useWpm) rate else 1f
     fun sameSource(other: SpeechSettings) = backend == other.backend &&
         (backend != "android" || voice == other.voice) && (!isPlapre || inferenceThreads == other.inferenceThreads) && passageTargetWords==other.passageTargetWords && localVoiceIdentity == other.localVoiceIdentity && synthesisRate == other.synthesisRate
     fun audioKey(text: String): String = AiListeningStore.key(text, localVoice, synthesisRate, backend, if(isPlapre) "da" else supertonicLanguage, inferenceThreads)
@@ -77,7 +79,7 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
         .putString("backend", backend).putInt("aiVoice", aiVoice)
         .putInt("picoVoice", picoVoice)
         .putInt("picoThreads", picoThreads.coerceIn(0,8))
-        .putInt("fullWorkers",fullWorkers).putInt("p4Sentence",p4Sentence).putInt("p4Paragraph",p4Paragraph).putInt("p4Chapter",p4Chapter).putInt("bufferProfile",bufferProfile)
+        .putInt("targetWpm",targetWpm).putInt("npuMode",npuMode).putInt("fullWorkers",fullWorkers).putInt("p4Sentence",p4Sentence).putInt("p4Paragraph",p4Paragraph).putInt("p4Chapter",p4Chapter).putInt("bufferProfile",bufferProfile)
         .putInt("p4Voice",p4Voice.coerceIn(0,1)).putInt("nanoThreads",nanoThreads.coerceIn(0,8)).putInt("fullThreads",fullThreads.coerceIn(0,8))
         .putInt("plapre3Voice", plapre3Voice.coerceIn(0,4)).putInt("plapre3Threads",plapre3Threads.coerceIn(0,8))
         .putInt("supertonicVoice", supertonicVoice).putString("supertonicLanguage", supertonicLanguage)
@@ -101,7 +103,8 @@ data class SpeechSettings(val voice: String = "", val rate: Float = 1f, val back
                 it.getInt("fullWorkers",1).coerceIn(1,4),
                 it.getInt("p4Sentence",it.getInt("sentencePauseMillis",0).takeIf{v->v>0}?:200).coerceIn(0,5000),
                 it.getInt("p4Paragraph",it.getInt("paragraphPauseMillis",0).takeIf{v->v>0}?:450).coerceIn(0,5000),
-                it.getInt("p4Chapter",1250).coerceIn(0,5000),it.getInt("bufferProfile",0).coerceIn(0,4))
+                it.getInt("p4Chapter",1250).coerceIn(0,5000),it.getInt("bufferProfile",0).coerceIn(0,4),
+                it.getInt("targetWpm",0).takeIf{v->v in 80..600}?:0,it.getInt("npuMode",0).coerceIn(0,1))
         }
     }
 }
@@ -338,7 +341,7 @@ class SpeechService : Service() {
             CLEAR_SLEEP -> configureSleep(0, false)
             PREVIEW -> {
                 startForeground(NOTIFICATION, notification())
-                val selected = settings.copy(backend = intent.getStringExtra("backend") ?: "android", voice = intent.getStringExtra("voice").orEmpty(),
+                val selected = SpeechSettings.load(this).copy(backend = intent.getStringExtra("backend") ?: "android", voice = intent.getStringExtra("voice").orEmpty(),
                     rate = intent.getFloatExtra("rate",1f).takeIf { it.isFinite() }?.coerceIn(.5f,3f) ?: 1f,
                     aiVoice = intent.getIntExtra("aiVoice",21), picoVoice = intent.getIntExtra("picoVoice",0).coerceIn(0,4), picoThreads = intent.getIntExtra("picoThreads",settings.picoThreads).coerceIn(0,8), supertonicVoice = intent.getIntExtra("supertonicVoice",0),
                     p4Voice=intent.getIntExtra("p4Voice",0).coerceIn(0,1),plapre3Voice=intent.getIntExtra("plapre3Voice",0).coerceIn(0,4),plapre3Threads=intent.getIntExtra("plapre3Threads",settings.plapre3Threads).coerceIn(0,8),
@@ -497,7 +500,7 @@ class SpeechService : Service() {
         SpeechController.mutable.value = state().copy(playing = !settings.isLocal, error = null, finished = false, playbackRate = settings.rate)
         val pausedClip = aiClip
         if (settings.isLocal && pausedClip != null) {
-            if (aiPlayer?.setPlaybackRate(settings.playbackRate)==false) { fail("Pitch-preserving speed is unavailable. Choose 1.0x."); return }
+            if (aiPlayer?.setPlaybackRate(SpeechPace.rate(settings,pausedClip,currentWords.size))==false) { fail("Pitch-preserving speed is unavailable. Choose 1.0x."); return }
             try {
                 if (!warmAudioBuffer(pausedClip, aiOffset, ticket)) return
                 if (aiPlayer?.resume(ticket) == true) {
@@ -626,13 +629,16 @@ class SpeechService : Service() {
 
     private fun localEngine(selected: SpeechSettings): LocalSpeechEngine {
         val wantedThreads=if(selected.inferenceThreads==0) Runtime.getRuntime().availableProcessors().coerceIn(1,4) else selected.inferenceThreads
-        aiEngine?.takeIf { it.backend == selected.backend && (it !is PicoEngine || it.inferenceThreads == wantedThreads) && (it !is P4Engine || it.threads==wantedThreads) }?.let { return it }
+        val accelerated=NpuSupport.enabled(selected)
+        aiEngine?.takeIf { (it is NpuEngine)==accelerated && (it !is NpuEngine || it.threads==selected.inferenceThreads) && it.backend == selected.backend && (it !is PicoEngine || it.inferenceThreads == wantedThreads) && (it !is P4Engine || it.threads==wantedThreads) }?.let { return it }
         // Release is queued before the new engine initializes on the same native worker.
         aiEngine?.close()
-        return createLocalSpeechEngine(applicationContext, selected.backend, selected.inferenceThreads,onPreparation={message->scope.launch {
+        val notify:(String)->Unit={message->scope.launch {
             if(playRequested && state().preparing && settings.backend==selected.backend)
                 SpeechController.mutable.value=state().copy(preparation=message,preparationStage="loading")
-        }}).also { aiEngine = it }
+        }}
+        return (if(android.os.Build.VERSION.SDK_INT>=31 && accelerated) NpuEngine(applicationContext,selected.inferenceThreads,notify)
+            else createLocalSpeechEngine(applicationContext,selected.backend,selected.inferenceThreads,notify)).also{aiEngine=it}
     }
 
     private fun speakAi(message: String, id: String, position: ReadingCursor) {
@@ -690,7 +696,7 @@ class SpeechService : Service() {
                 // Save the current anchor before sound starts. Only later played-head callbacks advance the offset.
                 rememberAi()
                 val player = localPlayer()
-                if (!player.setPlaybackRate(settings.playbackRate)) throw IllegalStateException("Pitch-preserving playback is unavailable. Choose 1.0x.")
+                if (!player.setPlaybackRate(SpeechPace.rate(settings,clip,currentWords.size))) throw IllegalStateException("Pitch-preserving playback is unavailable. Choose 1.0x.")
                 val appended = naturalContinuation && player.append(clip, id, aiOffset)
                 naturalContinuation = false
                 if (!appended) player.play(clip, id, aiOffset)
@@ -720,8 +726,8 @@ class SpeechService : Service() {
             book.cursor(pending.cursor.sectionIndex, pending.cursor.wordIndex + words.lastIndex)
         } ?: book.cursor(here.sectionIndex, currentStartWord + currentWords.lastIndex) ?: return
         while (ahead.size < settings.lookaheadPassages.coerceIn(1,MAX_BUFFER_PASSAGES)) {
-            if(selected.backend.isP4 && (ahead.count{it.duration==0.0}>=selected.workers ||
-                ahead.sumOf{it.duration}>=NarrationPacing.reserve(selected)*selected.rate)) break
+            if(selected.backend.isP4 && (ahead.count{it.duration==0.0}>=(if(NpuSupport.enabled(selected))4 else selected.workers) ||
+                ahead.sumOf{it.duration}>=NarrationPacing.reserve(selected)*selected.bufferRate)) break
             val next = book.next(last) ?: break
             if (sleepTimer.chapter != null && SpeechNavigation.chapterIndex(book,next) != sleepTimer.chapter) break
             val words = passageWords(next, true)
@@ -797,7 +803,7 @@ class SpeechService : Service() {
             // Pay preparation once, ahead of playback, rather than after each short line.
             val target=NarrationPacing.startup(settings,measuredThroughput)
             var slot=0
-            while(seconds/settings.playbackRate<target && (!settings.backend.isP4 || settings.bufferProfile!=0 || slot<2)) {
+            while(seconds/settings.bufferRate<target && (!settings.backend.isP4 || settings.bufferProfile!=0 || slot<2)) {
                 val pending=ahead.elementAtOrNull(slot++)?:break
                 val prepared = pending.audio.await().getOrThrow()
                 seconds += prepared.samples.size.toDouble() / prepared.sampleRate
@@ -935,10 +941,10 @@ class SpeechService : Service() {
         cancelPreview()
         val changed=SpeechSettings.load(this)
         val old=settings
-        if (old.stretchesPlayback && changed.sameSource(old) &&
+        if ((old.stretchesPlayback || old.useWpm || changed.useWpm) && old.npuMode==changed.npuMode && changed.sameSource(old) &&
             changed.workers==old.workers && changed.p4Sentence==old.p4Sentence && changed.p4Paragraph==old.p4Paragraph && changed.p4Chapter==old.p4Chapter &&
             changed.sentencePauseMillis==old.sentencePauseMillis && changed.paragraphPauseMillis==old.paragraphPauseMillis) {
-            if (aiPlayer?.setPlaybackRate(changed.playbackRate)==false) { settings=old;old.save(this);fail("This audio output cannot preserve pitch at ${changed.rate}×. Your previous speed is kept.");return }
+            if (aiPlayer?.setPlaybackRate(SpeechPace.rate(changed,aiClip,currentWords.size))==false) { settings=old;old.save(this);fail("This audio output cannot preserve pitch at ${changed.rate}×. Your previous speed is kept.");return }
             settings=changed
             SpeechController.mutable.value=state().copy(playbackRate=changed.rate,error=null)
             aiClip?.let { rememberAi(mandatory=true) }
@@ -946,6 +952,7 @@ class SpeechService : Service() {
         }
         val continuePlaying=playRequested || state().playing
         pause(); settings=changed
+        if(old.npuMode!=changed.npuMode){aiEngine?.close();aiEngine=null;NpuSupport.status.value=""}
         if (!changed.sameSource(old)) {
             clearAiAudio(); forgetAudio()
             measuredThroughput=0.0
@@ -1050,7 +1057,7 @@ class SpeechService : Service() {
                         override fun onError(utteranceId: String,message: String) { done.completeExceptionally(IllegalStateException(message)) }
                     })
                     previewPlayer=player
-                    check(player.setPlaybackRate(selected.playbackRate)) { "Pitch-preserving playback is unavailable. Try 1.0x." }
+                    check(player.setPlaybackRate(SpeechPace.rate(selected,clip,phrase.split(" ").size))) { "Pitch-preserving playback is unavailable. Try 1.0x." }
                     SpeechController.mutable.value=state().copy(preparation="Buffering audio…",preparationStage="buffering")
                     player.play(clip,"preview:$ticket")
                     kotlinx.coroutines.withTimeout(120_000) { done.await() }
@@ -1077,7 +1084,7 @@ class SpeechService : Service() {
         val audible=current.playing || (current.previewing && !current.preparing)
         session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_PLAY_PAUSE)
-            .setState(if (audible) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (audible) settings.rate else 0f).build())
+            .setState(if (audible) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (audible) (if(settings.useWpm)SpeechPace.rate(settings,aiClip,currentWords.size) else settings.rate) else 0f).build())
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
     }
     private fun notification(): Notification {

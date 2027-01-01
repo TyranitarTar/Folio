@@ -143,7 +143,15 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
                 val prefs=context.getSharedPreferences("p4-performance",android.content.Context.MODE_PRIVATE)
                 val fast=prefs.getInt("$selectedBackend-fast",0)
                 val low=prefs.getInt("$selectedBackend-low",0)
-                Text("CPU presets",style=MaterialTheme.typography.titleSmall)
+                if(selectedBackend=="plapre4" && NpuSupport.supported){
+                    val status by NpuSupport.status.collectAsStateWithLifecycle()
+                    ChoiceRow("Acceleration",listOf("Automatic","CPU only"),if(settings.npuMode==0)"Automatic" else "CPU only"){choice->
+                        settings=settings.copy(npuMode=if(choice=="Automatic")0 else 1)
+                        SpeechController.settings(context,settings)
+                    }
+                    Text(if(settings.npuMode==1)"CPU only" else status.ifEmpty{"Qualcomm NPU · up to four passages. First use prepares 23 sections and caches about 556 MiB."},style=MaterialTheme.typography.bodySmall)
+                }
+                Text(if(NpuSupport.enabled(settings))"CPU fallback presets" else "CPU presets",style=MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     listOf("Automatic" to prefs.getInt("$selectedBackend-auto",fast),"Battery saver" to (if(low>0)low else 12),"Performance" to fast).forEach{(label,code)->
                         OutlinedButton(enabled=label!="Performance" || fast>0,onClick={
@@ -197,7 +205,7 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
                 }
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick={diagnosticsOpen=true},modifier=Modifier.weight(1f)) { Text("Performance test") }
+                OutlinedButton(onClick={diagnosticsOpen=true},modifier=Modifier.weight(1f)) { Text(if(NpuSupport.enabled(settings))"CPU performance test" else "Performance test") }
                 if(!settingsOnly) OutlinedButton(onClick={SpeechController.prepareChapter(context,bookId)},enabled=localReady && !state.preparing,modifier=Modifier.weight(1f)) { Text("Prepare chapter ahead") }
             }
         }
@@ -229,6 +237,36 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
                     }) }
             }
         }
+        if(settings.isLocal){
+            var custom by remember{mutableStateOf(false)}
+            var value by remember{mutableStateOf("")}
+            val choices=listOf("Natural","Multiplier")+SpeechPace.presets.map{"$it WPM"}+"Custom…"
+            var expanded by remember{mutableStateOf(false)}
+            val display=if(settings.useWpm)"${settings.targetWpm} WPM" else if(settings.rate==1f)"Natural" else "Multiplier"
+            OutlinedButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){
+                Text("Narration speed · $display"); Icon(Icons.Outlined.ArrowDropDown,null)
+            }
+            if(expanded)ChoiceRow("Choose a pace",choices,display){choice->
+                expanded=false
+                if(choice=="Custom…"){value=(settings.targetWpm.takeIf{it>0}?:300).toString();custom=true}
+                else {
+                    settings=when(choice){
+                        "Natural"->settings.copy(targetWpm=0,rate=1f)
+                        "Multiplier"->settings.copy(targetWpm=0)
+                        else->settings.copy(targetWpm=choice.substringBefore(" ").toInt())
+                    }
+                    SpeechController.settings(context,settings)
+                }
+            }
+            if(custom) AlertDialog(onDismissRequest={custom=false},title={Text("Custom narration speed")},
+                text={OutlinedTextField(value,{value=it.filter(Char::isDigit).take(3)},label={Text("80–600 WPM")},singleLine=true,
+                    keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))},
+                confirmButton={TextButton(enabled=(value.toIntOrNull()?:0) in 80..600,onClick={
+                    settings=settings.copy(targetWpm=value.toInt());SpeechController.settings(context,settings);custom=false
+                }){Text("Apply")}},dismissButton={TextButton(onClick={custom=false}){Text("Cancel")}})
+        }
+        if(settings.useWpm)Text("Target per passage · 0.5× to 3×. Pauses can lower the average.",style=MaterialTheme.typography.bodySmall)
+        else {
         Text("Speed: ${String.format(Locale.ENGLISH, "%.2f", settings.rate)}×")
         Slider(value = settings.rate, onValueChange = { settings = settings.copy(rate = it) }, valueRange = .5f..3f, steps = 49,
             onValueChangeFinished = { SpeechController.settings(context, settings) })
@@ -238,6 +276,7 @@ fun SpeechPanel(bookId: String, currentLocator: Locator?, settingsOnly: Boolean 
                     settings = settings.copy(rate = rate); SpeechController.settings(context, settings)
                 }, label = { Text("${rate}×") })
             }
+        }
         }
         OutlinedButton(onClick = {
             if(!localReady){packsOpen=true;return@OutlinedButton}

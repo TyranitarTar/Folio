@@ -12,7 +12,7 @@ internal object NarrationPacing {
             book.sentence(last)?.endWord==last.wordIndex+1->s.p4Sentence
             else->0
         }
-        return pad(clip,ms,s.rate)
+        return pad(clip,ms,SpeechPace.rate(s,clip,count))
     }
     // Preserve the cached waveform and its digest. Only the playback copy contains the gap.
     fun pad(clip:AiAudioClip,ms:Int,rate:Float):AiAudioClip {
@@ -33,8 +33,8 @@ internal object NarrationPacing {
             4->s.startBufferSeconds
             else->when{
                 throughput<=0->minOf(6,s.startBufferSeconds)
-                throughput>=1.6*s.rate->5
-                throughput>=1.1*s.rate->6
+                throughput>=1.6*s.bufferRate->5
+                throughput>=1.1*s.bufferRate->6
                 else->8
             }
         }

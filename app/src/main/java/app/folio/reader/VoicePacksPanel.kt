@@ -126,7 +126,7 @@ private data class VoiceCleanupRequest(val kind:VoiceCleanup,val entries:List<Vo
                     if(sampleState.key==key && sampleState.phase=="Loading")LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(sampleState.key==key)sampleState.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
                     if(expanded && state.phase=="Ready") {
-                        TextButton(onClick={samples.stop();if(speech.previewing)SpeechController.cancelPreview(context) else SpeechController.preview(context,requestedSettings)}) { Text(if(speech.previewing)"Stop local preview" else "Local preview · ${requestedSettings.rate}×") }
+                        TextButton(onClick={samples.stop();if(speech.previewing)SpeechController.cancelPreview(context) else SpeechController.preview(context,requestedSettings)}) { Text(if(speech.previewing)"Stop local preview" else if(requestedSettings.useWpm)"Local preview · ${requestedSettings.targetWpm} WPM" else "Local preview · ${requestedSettings.rate}×") }
                         if(speech.previewing)Text(if(speech.preparing)speech.preparation else "Playing local preview…",style=MaterialTheme.typography.bodySmall)
                     }
                     if(expanded)Text(pack.license,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

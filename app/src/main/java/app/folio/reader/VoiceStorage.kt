@@ -238,6 +238,7 @@ internal class VoiceStorage(private val context:Context,private val store:VoiceP
                 val versions=(old.mapNotNull { it.version }+pack.version).toSet()
                 VoiceModelUse.reserve(context,versions).use {
                     deleteOwned("local-voices/${pack.version}")
+                    if(pack.backend=="plapre4")NpuSupport.clear(context)
                     for(entry in old)deleteOwned(entry.key,owned.first { it.version==entry.version })
                     // Keep rollback and unknown entries even during an explicit pack removal.
                     val downloads=inventoryLocked().reclaimable(VoiceCleanup.DOWNLOADS).filter { it.packId==id }
